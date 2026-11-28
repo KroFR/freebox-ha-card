@@ -320,6 +320,33 @@ function translate(language, path) {
 	return String(readPath(TRANSLATIONS[language]) ?? readPath(TRANSLATIONS.en) ?? path);
 }
 
+function escapeHtml(value) {
+	return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
+}
+
+function isEntityAvailable(hass, entityId) {
+	const state = entityId ? hass?.states?.[entityId]?.state : "";
+	return Boolean(state && !["unknown", "unavailable"].includes(state));
+}
+
+const ONLINE_STATES = new Set(["connected", "on", "online", "home", "up", "ok", "true", "1", "connecté", "connecte", "en ligne"]);
+
+function isWanOnline(hass, entityId) {
+	return ONLINE_STATES.has(String(hass?.states?.[entityId]?.state || "").trim().toLowerCase());
+}
+
+function getStorageDisplay(hass, entityId, locale = "en") {
+	const state = hass?.states?.[entityId];
+	const raw = Number.parseFloat(state?.state);
+	if (!state || !Number.isFinite(raw)) return null;
+	const unit = String(state.attributes?.unit_of_measurement || "").trim();
+	if (unit === "%") {
+		const usedPercent = Math.max(0, Math.min(100, 100 - raw));
+		return { usedPercent, text: `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(usedPercent)} %` };
+	}
+	return { usedPercent: null, text: `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(raw)}${unit ? ` ${unit}` : ""}` };
+}
+
 /* ---------------------------------------------------------------------- */
 /* Return the Freebox devices exposed by Home Assistant's entity registry */
 /* ---------------------------------------------------------------------- */
@@ -405,7 +432,6 @@ class FreeboxCard extends HTMLElement {
 		super();
 		this.attachShadow({ mode: "open" });
 		this._debugGroupsOpen = { direct: false, children: false, trackers: false, linked: false };
-		this._trackerListsOpen = { connected: false, away: false };
 		this._deviceRegistry = [];
 		this._entityRegistry = [];
 		this._registryLoaded = false;
@@ -434,7 +460,6 @@ class FreeboxCard extends HTMLElement {
 		this._sharedHistoryWindow = null;
 		this._visibleHistoryWindow = null;
 		this._historyPanState = null;
-		this._historyTouchPointers = new Map();
 	}
 
 	setConfig(config) {
@@ -509,7 +534,7 @@ class FreeboxCard extends HTMLElement {
 		const matchedUpnpUptime = this._getMatchedUpnpUptimeEntity();
 		if (matchedUpnpUptime) entityIds.add(matchedUpnpUptime);
 		if (this._config.latency_entity) entityIds.add(this._config.latency_entity);
-		if (this._config.packet_loss_entity) entityIds.add(this._config.packet_loss_entity);
+		if (this._config.layout !== "compact" && this._config.packet_loss_entity) entityIds.add(this._config.packet_loss_entity);
 		const states = [...entityIds].sort().map((entityId) => {
 			const state = hass.states?.[entityId];
 			if (!state) return [entityId, null];
@@ -992,6 +1017,7 @@ class FreeboxCard extends HTMLElement {
 		};
 
 		const scoped = integrationDeviceIds.size > 0;
+		if (this._getSelectedDeviceId() && !scoped) return [];
 		const belongs = (entity) => scoped ? integrationDeviceIds.has(entity.device_id) : entity.platform === "freebox";
 
 		for (const entity of this._entityRegistry)
@@ -1012,11 +1038,6 @@ class FreeboxCard extends HTMLElement {
 		return [...merged.values()].sort((a, b) => a.entity_id.localeCompare(b.entity_id));
 	}
 
-	_getIntegrationEntityIds() {
-		return this._getIntegrationEntities()
-			.map((entity) => entity.entity_id)
-			.filter((entityId) => this._hass.states[entityId]);
-	}
 
 	_discoverFreeboxEntities() {
 		const selectedDeviceId = this._getSelectedDeviceId();
@@ -1335,10 +1356,6 @@ class FreeboxCard extends HTMLElement {
 		return { stats, connectedNames, awayNames };
 	}
 
-	_replaceText(selector, value) {
-		const element = this.shadowRoot.querySelector(selector);
-		if (element && value != null && element.textContent !== String(value)) element.textContent = String(value);
-	}
 
 	_updateLiveDom() {
 		if (!this.shadowRoot?.querySelector("ha-card")) return this._render();
@@ -1413,9 +1430,6 @@ class FreeboxCard extends HTMLElement {
 		const internetInfo = this._hass ? this._getInternetInfo() : {};
 		const selectedDeviceId = this._hass ? this._getSelectedDeviceId() : "";
 		const entities = this._hass ? this._getDeviceEntities() : [];
-		const integrationEntities = this._hass ? this._getIntegrationEntities() : [];
-		const integrationDeviceIds = this._hass ? this._getIntegrationDeviceIds() : new Set();
-		const integrationDevices = this._deviceRegistry.filter((device) => integrationDeviceIds.has(device.id));
 		const trackerData = this._hass
 			? this._getTrackerData()
 			: { stats: { total: 0, home: 0, away: 0, disabled: 0 }, connectedNames: [], awayNames: [] };
@@ -1432,26 +1446,22 @@ class FreeboxCard extends HTMLElement {
 			debug: () => this._config.show_debug ? this._debugSection() : "",
 		};
 		const sectionIcons = { internet: "mdi:speedometer", system: "mdi:server", hardware: "mdi:memory", telephony: "mdi:phone", devices: "mdi:devices", debug: "mdi:bug-outline" };
-		const renderedSections = Object.fromEntries(sectionOrder.map((key) => [key, sections[key]()]));
-		const availableSections = sectionOrder.filter((key) => renderedSections[key]);
 		const singleLayout = this._config.layout === "single";
 		const compactLayout = this._config.layout === "compact";
+		const renderedSections = compactLayout ? {} : Object.fromEntries(sectionOrder.map((key) => [key, sections[key]()]));
+		const availableSections = compactLayout ? [] : sectionOrder.filter((key) => renderedSections[key]);
 		const activeSection = availableSections.includes(this._activeSection) ? this._activeSection : (availableSections[0] || "");
 		if (singleLayout && activeSection && activeSection !== this._activeSection) this._activeSection = activeSection;
 		const sectionNavigation = singleLayout && availableSections.length > 1
-			? `<nav class="section-navigation" aria-label="Sections" style="--section-count:${availableSections.length}">${availableSections.map((key) => `<button type="button" class="section-navigation-item section-navigation-${key}${key === activeSection ? " active" : ""}" data-section-navigation="${key}" aria-pressed="${key === activeSection}" title="${this._escape(this._t(key === "devices" ? "device_trackers" : key))}"><ha-icon icon="${sectionIcons[key]}"></ha-icon><span>${this._t(key === "devices" ? "device_trackers" : key)}</span></button>`).join("")}</nav>`
+			? `<nav class="section-navigation" aria-label="Sections" style="--section-count:${availableSections.length}">${availableSections.map((key) => `<button type="button" class="section-navigation-item section-navigation-${key}${key === activeSection ? " active" : ""}" data-section-navigation="${key}" aria-pressed="${key === activeSection}" title="${this._escape(this._t(key === "devices" ? "device_trackers" : key))}"><ha-icon icon="${sectionIcons[key]}"></ha-icon><span>${escapeHtml(this._t(key === "devices" ? "device_trackers" : key))}</span></button>`).join("")}</nav>`
 			: "";
 		const sectionContent = compactLayout
 			? this._compactLayout(e, internetInfo, trackerStats)
 			: availableSections.map((key) => renderedSections[key]).join("");
-		const compactEntityAvailable = (entityId) => {
-			const state = entityId ? this._hass?.states?.[entityId]?.state : "";
-			return Boolean(state && !["unknown", "unavailable"].includes(state));
-		};
 		const compactHeaderActionItems = compactLayout ? [
-			this._config.show_admin_console_button !== false ? `<a class="system-action admin-console-action" href="${this._escape(this._getAdminConsoleUrl())}" target="_blank" rel="noopener noreferrer" title="${this._t("admin_console")}" aria-label="${this._t("admin_console")}"><ha-icon icon="mdi:monitor-dashboard"></ha-icon></a>` : "",
-			this._config.show_wifi_button !== false && compactEntityAvailable(e.wifi) ? `<button type="button" class="system-action wifi ${this._hass.states[e.wifi]?.state === "on" ? "active" : ""}" data-action="wifi" data-entity="${this._escape(e.wifi)}" title="${this._t("wifi")}" aria-label="${this._t("wifi")}"><ha-icon icon="${this._hass.states[e.wifi]?.state === "on" ? "mdi:wifi" : "mdi:wifi-off"}"></ha-icon></button>` : "",
-			this._config.show_reboot_button !== false && compactEntityAvailable(e.reboot) ? `<button type="button" class="system-action reboot-action" data-action="reboot" data-entity="${this._escape(e.reboot)}" title="${this._t("reboot")}" aria-label="${this._t("reboot")}"><ha-icon icon="mdi:restart"></ha-icon></button>` : "",
+			this._config.show_admin_console_button !== false ? `<a class="system-action admin-console-action" href="${this._escape(this._getAdminConsoleUrl())}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(this._t("admin_console"))}" aria-label="${escapeHtml(this._t("admin_console"))}"><ha-icon icon="mdi:monitor-dashboard"></ha-icon></a>` : "",
+			this._config.show_wifi_button !== false && isEntityAvailable(this._hass, e.wifi) ? `<button type="button" class="system-action wifi ${this._hass.states[e.wifi]?.state === "on" ? "active" : ""}" data-action="wifi" data-entity="${this._escape(e.wifi)}" title="${escapeHtml(this._t("wifi"))}" aria-label="${escapeHtml(this._t("wifi"))}"><ha-icon icon="${this._hass.states[e.wifi]?.state === "on" ? "mdi:wifi" : "mdi:wifi-off"}"></ha-icon></button>` : "",
+			this._config.show_reboot_button !== false && isEntityAvailable(this._hass, e.reboot) ? `<button type="button" class="system-action reboot-action" data-action="reboot" data-entity="${this._escape(e.reboot)}" title="${escapeHtml(this._t("reboot"))}" aria-label="${escapeHtml(this._t("reboot"))}"><ha-icon icon="mdi:restart"></ha-icon></button>` : "",
 		].filter(Boolean) : [];
 		const compactHeaderActions = compactHeaderActionItems.length
 			? `<span class="system-actions compact-header-actions">${compactHeaderActionItems.join("")}</span>`
@@ -1460,8 +1470,8 @@ class FreeboxCard extends HTMLElement {
 			<style>${this._styles()}</style>
 			<ha-card class="${[this._config.show_card_background ? "" : "no-card-background", this._hass?.themes?.darkMode ? "dark-theme" : "light-theme"].filter(Boolean).join(" ")}" style="--freebox-accent:var(--primary-color)">
 				${this._config.show_header ? `<header><div class="brand-icon"><ha-icon icon="mdi:router-wireless"></ha-icon></div><h2>${this._escape(this._config.name || this._t("name"))}</h2>${compactHeaderActions}</header>` : compactLayout && compactHeaderActions ? `<div class="compact-actions-only">${compactHeaderActions}</div>` : ""}
-				${!selectedDeviceId && !entities.length ? `<div class="empty"><ha-icon icon="mdi:router-wireless-settings"></ha-icon>${this._t("no_device")}</div>` : ""}
-				${selectedDeviceId && !entities.length ? `<div class="empty"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${this._t("no_entities")}</div>` : ""}
+				${!selectedDeviceId && !entities.length ? `<div class="empty"><ha-icon icon="mdi:router-wireless-settings"></ha-icon>${escapeHtml(this._t("no_device"))}</div>` : ""}
+				${selectedDeviceId && !entities.length ? `<div class="empty"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${escapeHtml(this._t("no_entities"))}</div>` : ""}
 				${singleLayout && this._config.show_card_background !== false ? sectionNavigation : ""}<div class="content${singleLayout ? " single-section-content" : ""}">${singleLayout && this._config.show_card_background === false && sectionNavigation ? `<div class="single-section-panel-shell">${sectionNavigation}<div class="single-section-panel-content">${sectionContent}</div></div>` : sectionContent}</div>
 			</ha-card>`;
 
@@ -1495,6 +1505,23 @@ class FreeboxCard extends HTMLElement {
 		this._initializeBandwidthHistoryAxis();
 		this._initializeNetworkQualityChart();
 		this._initializeHistoryZoom();
+		this._scheduleDataLoads(e);
+	}
+
+	_scheduleDataLoads(e) {
+		if (!this._hass) return;
+		queueMicrotask(() => {
+			if (this._config.layout === "compact") {
+				if (this._config.show_live_metrics !== false && (e.download || e.upload)) this._loadBandwidthHistory(e.download, e.upload);
+				if (this._config.show_network_quality_history !== false && e.latency) this._loadNetworkQualityHistory(e.latency, undefined);
+			} else {
+				if (this._config.show_bandwidth_history !== false) this._loadBandwidthHistory(e.download, e.upload);
+				if (this._config.show_network_quality_history !== false) this._loadNetworkQualityHistory(e.latency, e.packetLoss);
+			}
+			if (this._pendingHardwareHistory && Object.keys(this._pendingHardwareHistory).length) {
+				const pending = this._pendingHardwareHistory; this._pendingHardwareHistory = null; this._loadHardwareHistory(pending);
+			}
+		});
 	}
 
 	_renderAdaptiveTimeAxis(axis, start, end, hours, sharedTicks = null) {
@@ -1595,7 +1622,7 @@ class FreeboxCard extends HTMLElement {
 			cursor.style.left = `${x}px`; cursor.hidden = false;
 			const placeDot = (dot, point) => { if (!dot) return; if (!point) { dot.hidden = true; return; } const pointX = this._historyHoverX(point, start, end, rect, chart); if (!Number.isFinite(pointX)) { dot.hidden = true; return; } dot.hidden = false; dot.style.left = `${pointX}px`; dot.style.top = `${Math.min(1, Math.max(0, 1 - point.value / maximum)) * 135}px`; };
 			placeDot(downloadDot, d); placeDot(uploadDot, u);
-			tooltip.innerHTML = `<strong>${this._escape(formatPopupDateTime(reference.timestamp))}</strong>${d ? `<span><i class="download"></i>${this._t("download")}: <b>${number.format(d.value)} Mbit/s</b></span>` : ""}${u ? `<span><i class="upload"></i>${this._t("upload")}: <b>${number.format(u.value)} Mbit/s</b></span>` : ""}`;
+			tooltip.innerHTML = `<strong>${this._escape(formatPopupDateTime(reference.timestamp))}</strong>${d ? `<span><i class="download"></i>${escapeHtml(this._t("download"))}: <b>${number.format(d.value)} Mbit/s</b></span>` : ""}${u ? `<span><i class="upload"></i>${escapeHtml(this._t("upload"))}: <b>${number.format(u.value)} Mbit/s</b></span>` : ""}`;
 			tooltip.hidden = false;
 			const chartRect = chart.getBoundingClientRect();
 			const gap = 14;
@@ -1645,7 +1672,7 @@ class FreeboxCard extends HTMLElement {
 			cursor.style.left=`${x}px`; cursor.hidden=false;
 			const placeDot=(dot,point,maximum)=>{ if(!dot)return; if(!point||!maximum){ dot.hidden=true; return; } const pointX=this._historyHoverX(point,start,end,rect,chart); if(!Number.isFinite(pointX)){ dot.hidden=true; return; } dot.hidden=false; dot.style.left=`${pointX}px`; dot.style.top=`${Math.min(1,Math.max(0,1-point.value/maximum))*135}px`; };
 			placeDot(latencyDot,latency,latencyMaximum); placeDot(lossDot,loss,lossMaximum);
-			tooltip.innerHTML=`<strong>${this._escape(formatPopupDateTime(reference.timestamp))}</strong>${latency?`<span><i class="latency"></i>${this._t("latency")}: <b>${number.format(latency.value)} ms</b></span>`:""}${loss?`<span><i class="loss"></i>${this._t("packet_loss")}: <b>${number.format(loss.value)} %</b></span>`:""}`;
+			tooltip.innerHTML=`<strong>${this._escape(formatPopupDateTime(reference.timestamp))}</strong>${latency?`<span><i class="latency"></i>${escapeHtml(this._t("latency"))}: <b>${number.format(latency.value)} ms</b></span>`:""}${loss?`<span><i class="loss"></i>${escapeHtml(this._t("packet_loss"))}: <b>${number.format(loss.value)} %</b></span>`:""}`;
 			tooltip.hidden=false;
 			const chartRect=chart.getBoundingClientRect(), gap=14, plotLeft=0, plotRight=35;
 			const maxLeft=Math.max(plotLeft,chartRect.width-tooltip.offsetWidth-plotRight);
@@ -1779,105 +1806,71 @@ class FreeboxCard extends HTMLElement {
 		});
 	}
 
-	async _loadBandwidthHistory(downloadEntity, uploadEntity) {
-		if (!this._hass?.callApi || (!this._config.show_bandwidth_history && this._config.layout !== "compact")) return;
-		const entityIds = [downloadEntity, uploadEntity].filter((id) => this._isValidEntityId(id));
-		if (!entityIds.length) {
-			console.warn("[freebox-card][history] No valid bandwidth entities", { downloadEntity, uploadEntity });
-			return;
-		}
-		const hours = Math.min(Math.max(Number.parseInt(this._config.history_hours, 10) || 24, 1), 168);
-		const key = `${entityIds.join("|")}|${hours}`;
-		const fresh = this._bandwidthHistory.key === key && Date.now() - this._bandwidthHistory.loadedAt < 300000;
-		if (fresh || this._bandwidthHistory.loading) return;
-		this._bandwidthHistory = { ...this._bandwidthHistory, key, loading: true };
+	async _loadHistorySeries({ entityIds, hours, cacheProperty, normalize, errorLabel }) {
+		const validEntityIds = [...new Set(entityIds)].filter((id) => this._isValidEntityId(id));
+		if (!this._hass?.callApi || !validEntityIds.length) return false;
+		const boundedHours = Math.min(Math.max(Number.parseInt(hours, 10) || 24, 1), 168);
+		const key = `${validEntityIds.join("|")}|${boundedHours}`;
+		const cache = this[cacheProperty];
+		if ((cache.key === key && Date.now() - cache.loadedAt < 300000) || cache.loading) return false;
+		this[cacheProperty] = { ...cache, key, loading: true };
 		try {
 			const end = new Date();
-			const start = new Date(end.getTime() - hours * 3600000);
-			const query = new URLSearchParams({
-				filter_entity_id: entityIds.join(","),
-				end_time: end.toISOString(),
-				significant_changes_only: "0",
-			});
-			const request = `history/period/${start.toISOString()}?${query.toString()}`;
-			const history = await this._hass.callApi("GET", request);
-			const series = Object.fromEntries(entityIds.map((id) => [id, this._normalizeBandwidthHistory(history, id)]));
-			this._bandwidthHistory = { key, loadedAt: Date.now(), loading: false, series };
+			const start = new Date(end.getTime() - boundedHours * 3600000);
+			const query = new URLSearchParams({ filter_entity_id: validEntityIds.join(","), end_time: end.toISOString(), significant_changes_only: "0" });
+			const history = await this._hass.callApi("GET", `history/period/${start.toISOString()}?${query.toString()}`);
+			const series = Object.fromEntries(validEntityIds.map((id) => [id, normalize(history, id)]));
+			this[cacheProperty] = { key, loadedAt: Date.now(), loading: false, series };
 		} catch (error) {
-			console.error("[freebox-card][history] Unable to load bandwidth history", { error, entityIds, hours });
-			this._bandwidthHistory = { key, loadedAt: Date.now(), loading: false, series: {} };
+			console.error(`[freebox-card][${errorLabel}] Unable to load history`, { error, entityIds: validEntityIds, hours: boundedHours });
+			this[cacheProperty] = { key, loadedAt: Date.now(), loading: false, series: {} };
 		}
-		if (this._config.layout === "standard") this._refreshInternetSection();
-		else if (this._config.layout === "single") this._refreshInternetSectionInPlace();
-		else this._render();
+		return true;
+	}
+
+	async _loadBandwidthHistory(downloadEntity, uploadEntity) {
+		if (!this._config.show_bandwidth_history && this._config.layout !== "compact") return;
+		const loaded = await this._loadHistorySeries({ entityIds: [downloadEntity, uploadEntity], hours: this._config.history_hours, cacheProperty: "_bandwidthHistory", normalize: (history, id) => this._normalizeBandwidthHistory(history, id), errorLabel: "bandwidth-history" });
+		if (loaded) this._refreshAfterHistoryLoad();
 	}
 
 	async _loadNetworkQualityHistory(latencyEntity, packetLossEntity) {
-		if (!this._hass?.callApi || (!this._config.show_network_quality_history && this._config.layout !== "compact")) return;
-		const entityIds = [latencyEntity, packetLossEntity].filter((id) => this._isValidEntityId(id));
-		if (!entityIds.length) return;
-		const hours = Math.min(Math.max(Number.parseInt(this._config.history_hours, 10) || 24, 1), 168);
-		const key = `${entityIds.join("|")}|${hours}`;
-		const fresh = this._networkQualityHistory.key === key && Date.now() - this._networkQualityHistory.loadedAt < 300000;
-		if (fresh || this._networkQualityHistory.loading) return;
-		this._networkQualityHistory = { ...this._networkQualityHistory, key, loading: true };
-		try {
-			const end = new Date();
-			const start = new Date(end.getTime() - hours * 3600000);
-			const query = new URLSearchParams({ filter_entity_id: entityIds.join(","), end_time: end.toISOString(), significant_changes_only: "0" });
-			const history = await this._hass.callApi("GET", `history/period/${start.toISOString()}?${query.toString()}`);
-			const series = Object.fromEntries(entityIds.map((id) => [id, this._normalizeHistory(history, id)]));
-			this._networkQualityHistory = { key, loadedAt: Date.now(), loading: false, series };
-		} catch (error) {
-			console.error("[freebox-card][network-history] Unable to load history", error);
-			this._networkQualityHistory = { key, loadedAt: Date.now(), loading: false, series: {} };
-		}
+		if (!this._config.show_network_quality_history && this._config.layout !== "compact") return;
+		const loaded = await this._loadHistorySeries({ entityIds: [latencyEntity, packetLossEntity], hours: this._config.history_hours, cacheProperty: "_networkQualityHistory", normalize: (history, id) => this._normalizeHistory(history, id), errorLabel: "network-history" });
+		if (loaded) this._refreshAfterHistoryLoad();
+	}
+	_refreshAfterHistoryLoad() {
 		if (this._config.layout === "standard") this._refreshInternetSection();
 		else if (this._config.layout === "single") this._refreshInternetSectionInPlace();
 		else this._render();
 	}
 
+	_syncInternetHistoryContent(target) {
+		if (!target) return false;
+		const template = document.createElement("template");
+		template.innerHTML = this._internetSection(this._resolveEntities(), this._getInternetInfo()).trim();
+		const fresh = template.content.querySelector("section.panel");
+		if (!fresh) return false;
+		for (const selector of [".history-shared-toolbar", ".bandwidth-history", ".network-quality-history"]) {
+			const current = target.querySelector(selector), next = fresh.querySelector(selector);
+			if (current && next) current.replaceWith(next);
+			else if (!current && next) target.appendChild(next);
+			else if (current && !next) current.remove();
+		}
+		return true;
+	}
 	_refreshInternetSectionInPlace() {
 		const section = this.shadowRoot.querySelector('section.panel[data-section-key="internet"]');
-		if (!section) return;
-		const e = this._resolveEntities();
-		const template = document.createElement("template");
-		template.innerHTML = this._internetSection(e, this._getInternetInfo()).trim();
-		const fresh = template.content.querySelector("section.panel");
-		if (!fresh) return;
-		for (const selector of [".history-shared-toolbar", ".bandwidth-history", ".network-quality-history"]) {
-			const current = section.querySelector(selector);
-			const next = fresh.querySelector(selector);
-			if (current && next) current.replaceWith(next);
-			else if (!current && next) section.appendChild(next);
-			else if (current && !next) current.remove();
-		}
-		if (!section.hidden) this._activateSectionVisuals("internet");
+		if (!this._syncInternetHistoryContent(section) || section.hidden) return;
+		this._activateSectionVisuals("internet");
 	}
-
 	_refreshInternetSection() {
-		const section = this.shadowRoot.querySelector('section.panel[data-section-key="internet"]');
-		const body = section?.querySelector(":scope > .section-collapse-body");
-		if (!section || !body) return;
-		const e = this._resolveEntities();
-		const template = document.createElement("template");
-		template.innerHTML = this._internetSection(e, this._getInternetInfo()).trim();
-		const fresh = template.content.querySelector("section.panel");
-		if (!fresh) return;
-		for (const selector of [".history-shared-toolbar", ".bandwidth-history", ".network-quality-history"]) {
-			const current = body.querySelector(selector);
-			const next = fresh.querySelector(selector);
-			if (current && next) current.replaceWith(next);
-			else if (!current && next) body.appendChild(next);
-			else if (current && !next) current.remove();
-		}
-		this._initializeBandwidthHistoryTooltip();
-		this._initializeBandwidthHistoryAxis();
-		this._initializeNetworkQualityChart();
-		this._initializeHistoryZoom();
+		const body = this.shadowRoot.querySelector('section.panel[data-section-key="internet"] > .section-collapse-body');
+		if (!this._syncInternetHistoryContent(body)) return;
+		this._initializeBandwidthHistoryTooltip(); this._initializeBandwidthHistoryAxis(); this._initializeNetworkQualityChart(); this._initializeHistoryZoom();
 	}
 
-	_groupBandwidthHistory(points, start, end, duration = 300000) {
+	_groupHistoryPoints(points, start, end, duration = 300000) {
 		const visible = points.filter((point) =>
 			point.timestamp >= start && point.timestamp <= end && Number.isFinite(point.value));
 		if (!visible.length) return [];
@@ -1973,7 +1966,7 @@ class FreeboxCard extends HTMLElement {
 		if (this._config.enable_history_zoom === false) return "";
 		const { hours, start, end } = this._getVisibleHistoryWindow();
 		const bucketDuration = this._historyBucketDuration(end - start);
-		return `<div class="history-shared-toolbar"><div class="history-shared-title"><span>${this._t("history")}</span><small>${this._historyAverageLabel(bucketDuration)} · ${this._formatHistoryMaximum(hours)} h</small></div>${this._historyZoomControls()}</div>`;
+		return `<div class="history-shared-toolbar"><div class="history-shared-title"><span>${escapeHtml(this._t("history"))}</span><small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small></div>${this._historyZoomControls()}</div>`;
 	}
 
 	_historyZoomControls() {
@@ -2054,7 +2047,6 @@ class FreeboxCard extends HTMLElement {
 				const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(rect.width, 1)));
 				return visible.start + ratio * (visible.end - visible.start);
 			};
-			const activeTouches = () => [...this._historyTouchPointers.values()].filter((pointer) => pointer.overlay === overlay);
 			overlay.addEventListener("click", (event) => {
 				event.preventDefault(); event.stopPropagation();
 				if (event.detail > 1 || this._historySuppressClick || window.matchMedia?.("(pointer: coarse)")?.matches) return;
@@ -2125,11 +2117,11 @@ class FreeboxCard extends HTMLElement {
 		const upload = this._bandwidthHistory.series[uploadEntity] || [];
 		const points = [...download, ...upload].filter((point) => point.timestamp >= start && point.timestamp <= end);
 		if (!points.length) {
-			return `<div class="bandwidth-history${this._config.show_live_metrics === false ? " no-live-metrics" : ""}"><div class="history-title"><span>${this._t("bandwidth_history")}</span>${this._config.enable_history_zoom === false ? `<small>${this._historyAverageLabel(bucketDuration)} · ${this._formatHistoryMaximum(hours)} h</small>` : ""}</div><div class="history-empty">${this._t("no_history")}</div></div>`;
+			return `<div class="bandwidth-history${this._config.show_live_metrics === false ? " no-live-metrics" : ""}"><div class="history-title"><span>${escapeHtml(this._t("bandwidth_history"))}</span>${this._config.enable_history_zoom === false ? `<small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small>` : ""}</div><div class="history-empty">${escapeHtml(this._t("no_history"))}</div></div>`;
 		}
 		const width = 600, height = 150;
-		const groupedDownload = this._groupBandwidthHistory(download, start, end, bucketDuration);
-		const groupedUpload = this._groupBandwidthHistory(upload, start, end, bucketDuration);
+		const groupedDownload = this._groupHistoryPoints(download, start, end, bucketDuration);
+		const groupedUpload = this._groupHistoryPoints(upload, start, end, bucketDuration);
 		const visiblePoints = [...groupedDownload, ...groupedUpload];
 		this._historyHoverData = { download: groupedDownload, upload: groupedUpload };
 		const downloadMax = groupedDownload.reduce((maximum, point) => Math.max(maximum, point.value), 0);
@@ -2165,17 +2157,15 @@ class FreeboxCard extends HTMLElement {
 			const top = (1 - ratio) * 100;
 			return `<span style="top:${top}%">${this._escape(new Intl.NumberFormat(this._getLanguage(), { maximumFractionDigits: 0 }).format(roundedMaximum * ratio))}</span>`;
 		}).join("");
-		return `<div class="bandwidth-history${this._config.show_live_metrics === false ? " no-live-metrics" : ""}"><div class="history-title"><span>${this._t("bandwidth_history")}</span>${this._config.enable_history_zoom === false ? `<small>${this._historyAverageLabel(bucketDuration)} · ${this._formatHistoryMaximum(hours)} h</small>` : ""}</div><div class="history-chart" data-history-start="${start}" data-history-end="${end}" data-history-maximum="${roundedMaximum}" data-history-tolerance="${bucketDuration}"><div class="history-unit">Mbit/s</div><div class="history-y">${yLabels}</div><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-label="${this._escape(this._t("bandwidth_history"))}"><defs><linearGradient id="freebox-download-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2196f3" stop-opacity=".55"></stop><stop offset="100%" stop-color="#2196f3" stop-opacity=".10"></stop></linearGradient><linearGradient id="freebox-upload-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4caf50" stop-opacity=".50"></stop><stop offset="100%" stop-color="#4caf50" stop-opacity=".09"></stop></linearGradient></defs>${horizontalGrid}${downloadArea ? `<path class="history-area history-download-area" d="${downloadArea}"></path>` : ""}${uploadArea ? `<path class="history-area history-upload-area" d="${uploadArea}"></path>` : ""}${downloadPath ? `<path class="history-line history-download" d="${downloadPath}"></path>` : ""}${uploadPath ? `<path class="history-line history-upload" d="${uploadPath}"></path>` : ""}${downloadMaxMarker}${uploadMaxMarker}</svg><div class="history-hover-overlay" aria-label="Bandwidth history values"></div><div class="history-cursor" hidden></div><span class="history-hover-dot history-hover-download" hidden></span><span class="history-hover-dot history-hover-upload" hidden></span><div class="history-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}">${labels}</div></div></div>`;
+		return `<div class="bandwidth-history${this._config.show_live_metrics === false ? " no-live-metrics" : ""}"><div class="history-title"><span>${escapeHtml(this._t("bandwidth_history"))}</span>${this._config.enable_history_zoom === false ? `<small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small>` : ""}</div><div class="history-chart" data-history-start="${start}" data-history-end="${end}" data-history-maximum="${roundedMaximum}" data-history-tolerance="${bucketDuration}"><div class="history-unit">Mbit/s</div><div class="history-y">${yLabels}</div><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-label="${this._escape(this._t("bandwidth_history"))}"><defs><linearGradient id="freebox-download-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2196f3" stop-opacity=".55"></stop><stop offset="100%" stop-color="#2196f3" stop-opacity=".10"></stop></linearGradient><linearGradient id="freebox-upload-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4caf50" stop-opacity=".50"></stop><stop offset="100%" stop-color="#4caf50" stop-opacity=".09"></stop></linearGradient></defs>${horizontalGrid}${downloadArea ? `<path class="history-area history-download-area" d="${downloadArea}"></path>` : ""}${uploadArea ? `<path class="history-area history-upload-area" d="${uploadArea}"></path>` : ""}${downloadPath ? `<path class="history-line history-download" d="${downloadPath}"></path>` : ""}${uploadPath ? `<path class="history-line history-upload" d="${uploadPath}"></path>` : ""}${downloadMaxMarker}${uploadMaxMarker}</svg><div class="history-hover-overlay" aria-label="Bandwidth history values"></div><div class="history-cursor" hidden></div><span class="history-hover-dot history-hover-download" hidden></span><span class="history-hover-dot history-hover-upload" hidden></span><div class="history-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}">${labels}</div></div></div>`;
 	}
 
 	_networkQualityHistoryChart(latencyEntity, packetLossEntity) {
 		if (!this._config.show_network_quality_history || (!latencyEntity && !packetLossEntity)) return "";
-		const hasConfiguredNetworkQualityEntity = Boolean(latencyEntity || packetLossEntity);
-		if (!hasConfiguredNetworkQualityEntity) return "";
 		const { hours, start, end } = this._getVisibleHistoryWindow();
 		const bucketDuration = this._historyBucketDuration(end - start);
-		const latency = this._groupBandwidthHistory(this._networkQualityHistory.series[latencyEntity] || [], start, end, bucketDuration);
-		const packetLoss = this._groupBandwidthHistory(this._networkQualityHistory.series[packetLossEntity] || [], start, end, bucketDuration);
+		const latency = this._groupHistoryPoints(this._networkQualityHistory.series[latencyEntity] || [], start, end, bucketDuration);
+		const packetLoss = this._groupHistoryPoints(this._networkQualityHistory.series[packetLossEntity] || [], start, end, bucketDuration);
 
 		const width = 600, height = 135;
 		const latencyPeak = Math.max(0, ...latency.map((point) => point.value));
@@ -2184,7 +2174,6 @@ class FreeboxCard extends HTMLElement {
 		const latencyMax = Math.max(latencyStep, Math.ceil(latencyTarget / latencyStep) * latencyStep);
 		const lossMax = 100;
 		const x = (timestamp) => ((timestamp - start) / Math.max(end - start, 1)) * width;
-		const latencyY = (value) => height - Math.min(Math.max(value / latencyMax, 0), 1) * height;
 		const lossY = (value) => height - Math.min(Math.max(value / lossMax, 0), 1) * height;
 		const latencyPath = this._historyPath(latency, start, end, latencyMax, width, height);
 		const latencyArea = this._historyAreaPath(latencyPath, latency, start, end, width, height);
@@ -2216,7 +2205,7 @@ class FreeboxCard extends HTMLElement {
 		const lossPeak = Math.max(0, ...packetLoss.map((point) => point.value));
 		const lossMaxMarker = marker(packetLoss, lossPeak, "loss", lossMax, "%");
 		this._networkQualityHoverData = { latency, packetLoss };
-		return `<div class="network-quality-history"><div class="history-title"><span>${qualityHistoryTitle}</span>${this._config.enable_history_zoom === false ? `<small>${this._historyAverageLabel(bucketDuration)} · ${this._formatHistoryMaximum(hours)} h</small>` : ""}</div><div class="quality-chart ${hasLatency ? "has-latency" : "no-latency"} ${hasPacketLoss ? "has-packet-loss" : "no-packet-loss"}" data-history-start="${start}" data-history-end="${end}" data-latency-max="${latencyMax}" data-loss-max="${lossMax}" data-history-tolerance="${bucketDuration}">${hasLatency ? `<div class="quality-unit left">${this._t("latency")} (ms)</div><div class="quality-y left">${leftLabels}</div>` : hasPacketLoss ? `<div class="quality-unit left packet-loss-only">${this._t("packet_loss")} (%)</div><div class="quality-y left packet-loss-only">${leftLabels}</div>` : ""}<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><defs><linearGradient id="freebox-latency-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8B5CF6" stop-opacity=".42"></stop><stop offset="100%" stop-color="#8B5CF6" stop-opacity=".06"></stop></linearGradient></defs>${grid}${latencyArea ? `<path class="quality-latency-area" d="${latencyArea}"></path>` : ""}${bars}${segments}${latencyMaxMarker}${lossMaxMarker}</svg>${hasLatency && hasPacketLoss ? `<div class="quality-y right">${rightLabels}</div><div class="quality-unit right">${this._t("packet_loss")} (%)</div>` : ""}<div class="quality-hover-overlay"></div><div class="quality-cursor" hidden></div>${hasLatency ? `<span class="quality-hover-dot quality-hover-latency" hidden></span>` : ""}${hasPacketLoss ? `<span class="quality-hover-dot quality-hover-loss" hidden></span>` : ""}<div class="quality-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}"></div></div></div>`;
+		return `<div class="network-quality-history"><div class="history-title"><span>${escapeHtml(qualityHistoryTitle)}</span>${this._config.enable_history_zoom === false ? `<small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small>` : ""}</div><div class="quality-chart ${hasLatency ? "has-latency" : "no-latency"} ${hasPacketLoss ? "has-packet-loss" : "no-packet-loss"}" data-history-start="${start}" data-history-end="${end}" data-latency-max="${latencyMax}" data-loss-max="${lossMax}" data-history-tolerance="${bucketDuration}">${hasLatency ? `<div class="quality-unit left">${escapeHtml(this._t("latency"))} (ms)</div><div class="quality-y left">${leftLabels}</div>` : hasPacketLoss ? `<div class="quality-unit left packet-loss-only">${escapeHtml(this._t("packet_loss"))} (%)</div><div class="quality-y left packet-loss-only">${leftLabels}</div>` : ""}<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><defs><linearGradient id="freebox-latency-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8B5CF6" stop-opacity=".42"></stop><stop offset="100%" stop-color="#8B5CF6" stop-opacity=".06"></stop></linearGradient></defs>${grid}${latencyArea ? `<path class="quality-latency-area" d="${latencyArea}"></path>` : ""}${bars}${segments}${latencyMaxMarker}${lossMaxMarker}</svg>${hasLatency && hasPacketLoss ? `<div class="quality-y right">${rightLabels}</div><div class="quality-unit right">${escapeHtml(this._t("packet_loss"))} (%)</div>` : ""}<div class="quality-hover-overlay"></div><div class="quality-cursor" hidden></div>${hasLatency ? `<span class="quality-hover-dot quality-hover-latency" hidden></span>` : ""}${hasPacketLoss ? `<span class="quality-hover-dot quality-hover-loss" hidden></span>` : ""}<div class="quality-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}"></div></div></div>`;
 	}
 
 	_getHardwareHistoryHours() {
@@ -2226,9 +2215,10 @@ class FreeboxCard extends HTMLElement {
 	_hardwareSparkline(entityId, type, color) {
 		const hours = this._getHardwareHistoryHours();
 		const end = Date.now(), start = end - hours * 3600000;
-		const points = this._groupBandwidthHistory(this._hardwareHistory.series[entityId] || [], start, end, 5 * 60 * 1000);
+		const points = this._groupHistoryPoints(this._hardwareHistory.series[entityId] || [], start, end, 5 * 60 * 1000);
 		const raw = Number.parseFloat(this._hass?.states?.[entityId]?.state);
-		const current = Number.isFinite(raw) ? (type === "storage" ? Math.max(0, Math.min(100, 100 - raw)) : raw) : null;
+		const storageDisplay = type === "storage" ? getStorageDisplay(this._hass, entityId, this._getLanguage()) : null;
+		const current = Number.isFinite(raw) ? (type === "storage" && Number.isFinite(storageDisplay?.usedPercent) ? storageDisplay.usedPercent : raw) : null;
 		if (points.length && points[0].timestamp > start) points.unshift({ timestamp: start, value: points[0].value });
 		if (Number.isFinite(current)) {
 			const last = points.at(-1);
@@ -2257,24 +2247,10 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	async _loadHardwareHistory(entityTypes) {
-		if (!this._hass?.callApi) return;
 		const entries = Object.entries(entityTypes).filter(([id]) => this._isValidEntityId(id));
 		if (!entries.length) return;
-		const hours = this._getHardwareHistoryHours();
-		const key = `${entries.map(([id,type]) => `${id}:${type}`).sort().join("|")}|${hours}`;
-		if ((this._hardwareHistory.key === key && Date.now() - this._hardwareHistory.loadedAt < 300000) || this._hardwareHistory.loading) return;
-		this._hardwareHistory = { ...this._hardwareHistory, key, loading: true };
-		try {
-			const end = new Date(), start = new Date(end.getTime() - hours * 3600000);
-			const query = new URLSearchParams({ filter_entity_id: entries.map(([id]) => id).join(","), end_time: end.toISOString(), significant_changes_only: "0" });
-			const history = await this._hass.callApi("GET", `history/period/${start.toISOString()}?${query.toString()}`);
-			const series = Object.fromEntries(entries.map(([id,type]) => [id, this._normalizeHistory(history, id)]));
-			this._hardwareHistory = { key, loadedAt: Date.now(), loading: false, series };
-		} catch (error) {
-			console.error("[freebox-card][hardware-history] Unable to load history", error);
-			this._hardwareHistory = { key, loadedAt: Date.now(), loading: false, series: {} };
-		}
-		this._refreshHardwareSparklines();
+		const loaded = await this._loadHistorySeries({ entityIds: entries.map(([id]) => id), hours: this._getHardwareHistoryHours(), cacheProperty: "_hardwareHistory", normalize: (history, id) => this._normalizeHistory(history, id), errorLabel: "hardware-history" });
+		if (loaded) this._refreshHardwareSparklines();
 	}
 
 	_refreshHardwareSparklines() {
@@ -2292,7 +2268,7 @@ class FreeboxCard extends HTMLElement {
 		const start = end - hours * 60 * 60 * 1000;
 		// Keep compact sparklines readable by targeting roughly 12-96 averaged points.
 		const bucketMinutes = hours <= 6 ? 5 : hours <= 12 ? 10 : hours <= 24 ? 15 : hours <= 48 ? 30 : hours <= 96 ? 60 : 120;
-		const points = this._groupBandwidthHistory(series || [], start, end, bucketMinutes * 60 * 1000);
+		const points = this._groupHistoryPoints(series || [], start, end, bucketMinutes * 60 * 1000);
 		if (points.length < 2) return "";
 		const width = 120, height = 26;
 		const maximum = Math.max(1, ...points.map((point) => point.value));
@@ -2307,20 +2283,16 @@ class FreeboxCard extends HTMLElement {
 	_compactMetric(entityId, icon, label, value, tone = "", series = []) {
 		if (!entityId || !this._hass.states[entityId]) return "";
 		const color = tone === "download" ? "#2196f3" : tone === "upload" ? "#4caf50" : "#8B5CF6";
-		return `<button type="button" class="compact-metric ${tone}" data-more-info="${this._escape(entityId)}">${this._compactSparkline(series, color)}<ha-icon icon="${icon}"></ha-icon><span><small>${this._escape(label)}</small><strong>${this._escape(value)}</strong></span></button>`;
+		return `<button type="button" class="compact-metric ${tone}" data-more-info="${this._escape(entityId)}">${this._compactSparkline(series, color)}<ha-icon icon="${escapeHtml(this._safeIcon(icon))}"></ha-icon><span><small>${this._escape(label)}</small><strong>${this._escape(value)}</strong></span></button>`;
 	}
 
 	_compactStatus(icon, label, value, entityId = "") {
 		if (value === undefined || value === null || value === "" || value === "—") return "";
 		const attributes = entityId ? ` role="button" tabindex="0" data-more-info="${this._escape(entityId)}"` : "";
-		return `<div class="compact-status-item"${attributes}><div class="compact-status-content"><ha-icon icon="${icon}"></ha-icon><span>${this._escape(label)}</span><strong>${this._escape(value)}</strong></div></div>`;
+		return `<div class="compact-status-item"${attributes}><div class="compact-status-content"><ha-icon icon="${escapeHtml(this._safeIcon(icon))}"></ha-icon><span>${this._escape(label)}</span><strong>${this._escape(value)}</strong></div></div>`;
 	}
 
 	_compactLayout(e, info, trackerStats) {
-		if (this._hass && this._config.show_live_metrics !== false && (e.download || e.upload))
-			setTimeout(() => this._loadBandwidthHistory(e.download, e.upload), 0);
-		if (this._hass && this._config.show_network_quality_history !== false && (e.latency || e.packetLoss))
-			setTimeout(() => this._loadNetworkQualityHistory(e.latency, e.packetLoss), 0);
 		const downloadSeries = this._bandwidthHistory.series[e.download] || [];
 		const uploadSeries = this._bandwidthHistory.series[e.upload] || [];
 		const latencySeries = this._networkQualityHistory.series[e.latency] || [];
@@ -2336,16 +2308,9 @@ class FreeboxCard extends HTMLElement {
 			const state = this._hass.states[id]?.state;
 			return state && !["unknown", "unavailable"].includes(state);
 		});
-		const wanState = e.wanStatus ? this._hass.states[e.wanStatus]?.state : "";
-		const normalizedWanState = String(wanState || "").trim().toLowerCase();
-		const wanOnline = ["connected", "on", "online", "home", "up", "ok", "true", "1", "connecté", "connecte", "en ligne"].includes(normalizedWanState);
-		const storageEntity = (e.hardwareStorage || []).find((id) => {
-			const state = this._hass.states[id]?.state;
-			return state && !["unknown", "unavailable"].includes(state);
-		});
-		const storageRaw = storageEntity ? Number.parseFloat(this._hass.states[storageEntity]?.state) : NaN;
-		const storageUnit = storageEntity ? (this._hass.states[storageEntity]?.attributes?.unit_of_measurement || "%") : "%";
-		const usedSpace = Number.isFinite(storageRaw) ? `${new Intl.NumberFormat(this._getLanguage(), { maximumFractionDigits: 1 }).format(Math.max(0, Math.min(100, 100 - storageRaw)))} ${storageUnit}` : "";
+		const wanOnline = isWanOnline(this._hass, e.wanStatus);
+		const storageEntity = (e.hardwareStorage || []).find((id) => isEntityAvailable(this._hass, id));
+		const usedSpace = storageEntity ? getStorageDisplay(this._hass, storageEntity, this._getLanguage())?.text || "" : "";
 		const status = [
 			this._config.show_system !== false && e.wanStatus ? this._compactStatus("mdi:web", this._t("internet_status"), wanOnline ? this._t("connected") : this._t("offline"), e.wanStatus) : "",
 			this._config.show_system !== false ? this._compactStatus("mdi:clock-outline", this._t("uptime"), uptime, e.uptime) : "",
@@ -2368,15 +2333,13 @@ class FreeboxCard extends HTMLElement {
 		const metricsClass = latencyMetric ? "internet-metrics" : "internet-metrics no-latency";
 		const showLiveMetrics = this._config.show_live_metrics !== false;
 		const liveMetrics = showLiveMetrics && metrics
-			? `<div class="live-metrics-block"><div class="subsection-title">${this._t("live_bandwidth")}</div><div class="${metricsClass}">${metrics}</div></div>`
+			? `<div class="live-metrics-block"><div class="subsection-title">${escapeHtml(this._t("live_bandwidth"))}</div><div class="${metricsClass}">${metrics}</div></div>`
 			: "";
 		const historyChart = this._bandwidthHistoryChart(e.download, e.upload);
 		const qualityHistoryChart = this._networkQualityHistoryChart(e.latency, e.packetLoss);
 		const historyToolbar = historyChart || qualityHistoryChart ? this._historySharedToolbar() : "";
-		setTimeout(() => this._loadBandwidthHistory(e.download, e.upload), 0);
-		setTimeout(() => this._loadNetworkQualityHistory(e.latency, e.packetLoss), 0);
 		return `<section class="panel internet-panel" data-section-key="internet">
-			<div class="section-title"><ha-icon icon="mdi:speedometer"></ha-icon>${this._t("internet")}</div>
+			<div class="section-title"><ha-icon icon="mdi:speedometer"></ha-icon>${escapeHtml(this._t("internet"))}</div>
 			${liveMetrics}
 			${historyToolbar}
 			${historyChart}
@@ -2394,15 +2357,9 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_systemInfoSection(e, info) {
-		const entityAvailable = (entityId) => {
-			const state = entityId ? this._hass.states[entityId] : undefined;
-			return Boolean(state && !["unknown", "unavailable"].includes(state.state));
-		};
-		const wifiAvailable = entityAvailable(e.wifi);
-		const rebootAvailable = entityAvailable(e.reboot);
-		const wanState = e.wanStatus ? this._hass.states[e.wanStatus]?.state : undefined;
-		const normalizedWanState = String(wanState || "").trim().toLowerCase();
-		const wanOnline = ["connected", "on", "online", "home", "up", "ok", "true", "1", "connecté", "connecte", "en ligne"].includes(normalizedWanState);
+		const wifiAvailable = isEntityAvailable(this._hass, e.wifi);
+		const rebootAvailable = isEntityAvailable(this._hass, e.reboot);
+		const wanOnline = isWanOnline(this._hass, e.wanStatus);
 		const details = [
 			[wanOnline ? "mdi:check-circle" : "mdi:alert-circle", "internet_status", e.wanStatus ? (wanOnline ? this._t("connected") : this._t("offline")) : undefined, wanOnline ? "success" : "danger"],
 			["mdi:router-wireless", "freebox_model", this._getFreeboxModel()],
@@ -2421,36 +2378,31 @@ class FreeboxCard extends HTMLElement {
 			return "";
 
 		const systemActions = `<span class="system-actions">
-			${this._config.show_admin_console_button !== false ? `<a class="system-action admin-console-action" href="${this._escape(this._getAdminConsoleUrl())}" target="_blank" rel="noopener noreferrer" title="${this._t("admin_console")}" aria-label="${this._t("admin_console")}"><ha-icon icon="mdi:monitor-dashboard"></ha-icon></a>` : ""}
-			${this._config.show_wifi_button !== false && wifiAvailable ? `<button type="button" class="system-action wifi ${this._hass.states[e.wifi]?.state === "on" ? "active" : ""}" data-action="wifi" data-entity="${this._escape(e.wifi)}" title="${this._t("wifi")}" aria-label="${this._t("wifi")}"><ha-icon icon="${this._hass.states[e.wifi]?.state === "on" ? "mdi:wifi" : "mdi:wifi-off"}"></ha-icon></button>` : ""}
-			${this._config.show_reboot_button !== false && rebootAvailable ? `<button type="button" class="system-action reboot-action" data-action="reboot" data-entity="${this._escape(e.reboot)}" title="${this._t("reboot")}" aria-label="${this._t("reboot")}"><ha-icon icon="mdi:restart"></ha-icon></button>` : ""}
+			${this._config.show_admin_console_button !== false ? `<a class="system-action admin-console-action" href="${this._escape(this._getAdminConsoleUrl())}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(this._t("admin_console"))}" aria-label="${escapeHtml(this._t("admin_console"))}"><ha-icon icon="mdi:monitor-dashboard"></ha-icon></a>` : ""}
+			${this._config.show_wifi_button !== false && wifiAvailable ? `<button type="button" class="system-action wifi ${this._hass.states[e.wifi]?.state === "on" ? "active" : ""}" data-action="wifi" data-entity="${this._escape(e.wifi)}" title="${escapeHtml(this._t("wifi"))}" aria-label="${escapeHtml(this._t("wifi"))}"><ha-icon icon="${this._hass.states[e.wifi]?.state === "on" ? "mdi:wifi" : "mdi:wifi-off"}"></ha-icon></button>` : ""}
+			${this._config.show_reboot_button !== false && rebootAvailable ? `<button type="button" class="system-action reboot-action" data-action="reboot" data-entity="${this._escape(e.reboot)}" title="${escapeHtml(this._t("reboot"))}" aria-label="${escapeHtml(this._t("reboot"))}"><ha-icon icon="mdi:restart"></ha-icon></button>` : ""}
 		</span>`;
 		return `<section class="panel detail-panel system-info-panel" data-section-key="system">
-			<div class="section-title system-title"><span><ha-icon icon="mdi:server"></ha-icon>${this._t("system")}</span>${systemActions}</div>
+			<div class="section-title system-title"><span><ha-icon icon="mdi:server"></ha-icon>${escapeHtml(this._t("system"))}</span>${systemActions}</div>
 			${details.map(([icon, key, value, tone]) => this._detail(icon, this._t(key), String(value), tone)).join("")}
 		</section>`;
 	}
 
 	_hardwareSection(e) {
-		const isAvailable = (entityId) => {
-			const state = this._hass.states[entityId]?.state;
-			return state && !["unknown", "unavailable"].includes(state);
-		};
 		const sortEntities = (ids) => [...ids].sort((a, b) => {
 			const aName = this._hass.states[a]?.attributes?.friendly_name || a;
 			const bName = this._hass.states[b]?.attributes?.friendly_name || b;
 			return aName.localeCompare(bName, this._getLanguage(), { sensitivity: "base" });
 		});
-		const temperatures = sortEntities((e.hardwareTemperatures || []).filter(isAvailable));
-		const fans = sortEntities((e.hardwareFans || []).filter(isAvailable));
-		const storage = sortEntities((e.hardwareStorage || []).filter(isAvailable));
-		const raid = sortEntities((e.hardwareRaid || []).filter(isAvailable));
+		const temperatures = sortEntities((e.hardwareTemperatures || []).filter((id) => isEntityAvailable(this._hass, id)));
+		const fans = sortEntities((e.hardwareFans || []).filter((id) => isEntityAvailable(this._hass, id)));
+		const storage = sortEntities((e.hardwareStorage || []).filter((id) => isEntityAvailable(this._hass, id)));
+		const raid = sortEntities((e.hardwareRaid || []).filter((id) => isEntityAvailable(this._hass, id)));
 		if (!temperatures.length && !fans.length && !storage.length && !raid.length) return "";
-		const historyEntities = Object.fromEntries([...fans.map((id) => [id, "fan"]), ...temperatures.map((id) => [id, "temperature"])]);
-		setTimeout(() => this._loadHardwareHistory(historyEntities), 0);
+		this._pendingHardwareHistory = Object.fromEntries([...fans.map((id) => [id, "fan"]), ...temperatures.map((id) => [id, "temperature"])]);
 
 		return `<section class="panel detail-panel hardware-panel" data-section-key="hardware">
-			<div class="section-title"><ha-icon icon="mdi:memory"></ha-icon>${this._t("hardware")}</div>
+			<div class="section-title"><ha-icon icon="mdi:memory"></ha-icon>${escapeHtml(this._t("hardware"))}</div>
 			${this._config.show_storage_raid !== false && (storage.length || raid.length) ? this._hardwareGroup(this._t("disks"), "mdi:harddisk", [...storage.map((id) => this._hardwareTile(id, "storage")), ...raid.map((id) => this._hardwareTile(id, "raid"))].join("")) : ""}
 			${this._config.show_fans !== false && fans.length ? this._hardwareGroup(this._t("fans"), "mdi:fan", fans.map((id) => this._hardwareTile(id, "fan")).join("")) : ""}
 			${this._config.show_temperatures !== false && temperatures.length ? this._hardwareGroup(this._t("temperatures"), "mdi:thermometer", temperatures.map((id) => this._hardwareTile(id, "temperature")).join(""), "temperature-grid") : ""}
@@ -2458,7 +2410,7 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_hardwareGroup(title, icon, tiles, gridClass = "") {
-		return `<div class="hardware-group"><div class="hardware-group-title"><ha-icon icon="${icon}"></ha-icon>${title}</div><div class="hardware-grid ${gridClass}">${tiles}</div></div>`;
+		return `<div class="hardware-group"><div class="hardware-group-title"><ha-icon icon="${escapeHtml(this._safeIcon(icon))}"></ha-icon>${escapeHtml(title)}</div><div class="hardware-grid ${escapeHtml(gridClass)}">${tiles}</div></div>`;
 	}
 
 	_hardwareTile(entityId, type) {
@@ -2478,24 +2430,24 @@ class FreeboxCard extends HTMLElement {
 			const color = degraded ? "#ef4444" : "#4caf50";
 			const icon = degraded ? "mdi:alert-circle-outline" : "mdi:shield-check-outline";
 			const value = degraded ? this._t("degraded") : this._t("healthy");
-			return `<button type="button" class="hardware-tile raid raid-status ${degraded ? "degraded" : "healthy"}" data-more-info="${this._escape(entityId)}" style="--raid-color:${color}"><span class="raid-marker"><ha-icon icon="${icon}"></ha-icon></span><div class="raid-copy"><small>${this._t("raid")}</small><strong>${this._escape(value)}</strong></div></button>`;
+			return `<button type="button" class="hardware-tile raid raid-status ${degraded ? "degraded" : "healthy"}" data-more-info="${this._escape(entityId)}" style="--raid-color:${color}"><span class="raid-marker"><ha-icon icon="${icon}"></ha-icon></span><div class="raid-copy"><small>${escapeHtml(this._t("raid"))}</small><strong>${this._escape(value)}</strong></div></button>`;
 		}
 		const color = isTemperature ? (raw >= 80 ? "#ef4444" : raw >= 60 ? "#f59e0b" : "var(--freebox-accent)") : isFan ? "#42a5f5" : "#8b5cf6";
 		const maximum = isTemperature ? 100 : isFan ? Math.max(2500, raw || 0) : 100;
+		const storageDisplay = isStorage ? getStorageDisplay(this._hass, entityId, this._getLanguage()) : null;
 		const sourcePercent = Number.isFinite(raw) ? Math.min(Math.max(raw / maximum * 100, 0), 100) : 0;
-		const percent = isStorage ? 100 - sourcePercent : sourcePercent;
+		const percent = isStorage && Number.isFinite(storageDisplay?.usedPercent) ? storageDisplay.usedPercent : sourcePercent;
 		const radius = 17;
 		const circumference = 2 * Math.PI * radius;
 		const offset = circumference * (1 - percent / 100);
 		const icon = isTemperature ? "mdi:thermometer" : isFan ? "mdi:fan" : "mdi:harddisk";
-		const usedValue = isStorage && Number.isFinite(raw) ? 100 - raw : undefined;
-		const unit = state.attributes.unit_of_measurement || "%";
-		const value = isStorage
-			? `${new Intl.NumberFormat(this._getLanguage(), { maximumFractionDigits: 1 }).format(Math.max(0, Math.min(100, usedValue ?? 0)))} ${unit}`
-			: this._formatEntity(entityId);
+		const value = isStorage ? storageDisplay?.text || this._t("unavailable") : this._formatEntity(entityId);
 		const description = isStorage ? this._t("used_space") : label;
 		if (isStorage) {
-			return `<button type="button" class="hardware-tile storage" data-more-info="${this._escape(entityId)}"><div class="hardware-gauge"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="${radius}" class="hardware-track"></circle><circle cx="22" cy="22" r="${radius}" class="hardware-value" style="stroke:${color};stroke-dasharray:${circumference};stroke-dashoffset:${offset}"></circle></svg><ha-icon icon="${icon}" style="color:${color}"></ha-icon></div><strong>${this._escape(value)}</strong><span title="${this._escape(description)}">${this._escape(description)}</span></button>`;
+			const visual = Number.isFinite(storageDisplay?.usedPercent)
+				? `<div class="hardware-gauge"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="${radius}" class="hardware-track"></circle><circle cx="22" cy="22" r="${radius}" class="hardware-value" style="stroke:${color};stroke-dasharray:${circumference};stroke-dashoffset:${offset}"></circle></svg><ha-icon icon="${icon}" style="color:${color}"></ha-icon></div>`
+				: `<div class="hardware-gauge storage-size"><ha-icon icon="${icon}" style="color:${color}"></ha-icon></div>`;
+			return `<button type="button" class="hardware-tile storage" data-more-info="${this._escape(entityId)}">${visual}<strong>${this._escape(value)}</strong><span title="${this._escape(description)}">${this._escape(description)}</span></button>`;
 		}
 		const sparkline = this._hardwareSparkline(entityId, type, color);
 		return `<button type="button" class="hardware-tile hardware-mini-graph ${type}" data-more-info="${this._escape(entityId)}" data-hardware-history-entity="${this._escape(entityId)}" data-hardware-history-type="${type}" data-hardware-history-color="${this._escape(color)}">${sparkline}<ha-icon class="hardware-mini-icon" icon="${icon}" style="color:${color}"></ha-icon><span class="hardware-mini-copy"><small title="${this._escape(description)}">${this._escape(description)}</small><strong>${this._escape(value)}</strong></span></button>`;
@@ -2515,9 +2467,9 @@ class FreeboxCard extends HTMLElement {
 			? `<button type="button" class="reset-calls" data-action="reset_calls" data-entity="${this._escape(e.missedCallsReset)}" title="${resetLabel}" aria-label="${resetLabel}"${hasCalls ? "" : " disabled"}><ha-icon icon="mdi:phone-check"></ha-icon>${resetLabel}</button>`
 			: "";
 		return `<section class="panel detail-panel telephony-panel" data-section-key="telephony">
-			<div class="section-title"><ha-icon icon="mdi:phone"></ha-icon>${this._t("telephony")}</div>
+			<div class="section-title"><ha-icon icon="mdi:phone"></ha-icon>${escapeHtml(this._t("telephony"))}</div>
 			<div class="telephony-row${resetButton ? "" : " no-reset"}">
-				<button type="button" class="call-metric${hasCalls ? " has-calls" : ""}" data-more-info="${this._escape(e.missedCalls)}"><ha-icon icon="mdi:phone-missed"></ha-icon><div><strong>${this._escape(value)}</strong><span>${this._t("missed_calls")}</span></div></button>
+				<button type="button" class="call-metric${hasCalls ? " has-calls" : ""}" data-more-info="${this._escape(e.missedCalls)}"><ha-icon icon="mdi:phone-missed"></ha-icon><div><strong>${this._escape(value)}</strong><span>${escapeHtml(this._t("missed_calls"))}</span></div></button>
 				${resetButton}
 			</div>
 		</section>`;
@@ -2531,7 +2483,7 @@ class FreeboxCard extends HTMLElement {
 			this._config.show_total_tile !== false ? ["mdi:devices", "total_devices", stats.total, "total"] : null,
 		].filter(Boolean);
 		const renderList = (key, titleKey, names, count, itemClass = "") => names.length
-			? `<details class="connected-devices-list ${itemClass}" data-tracker-list="${key}"${this._collapsedSections[`tracker_${key}_open`] === true ? " open" : ""}><summary><span><ha-icon icon="mdi:format-list-bulleted"></ha-icon>${this._t(titleKey)}<em class="connected-count">${count}</em></span></summary><div class="connected-device-names">${names.map((item) => `<div><ha-icon icon="${this._escape(this._safeIcon(item.icon))}"></ha-icon><span class="device-name">${this._escape(item.name)}</span>${Number.isFinite(item.connectionTimestamp) ? `<small class="device-connection-date"><em>${this._t(key === "connected" ? "connected_since" : "last_connection")}</em>${this._escape(this._formatTrackerConnectionTimestamp(item.connectionTimestamp))}</small>` : ""}</div>`).join("")}</div></details>`
+			? `<details class="connected-devices-list ${itemClass}" data-tracker-list="${key}"${this._collapsedSections[`tracker_${key}_open`] === true ? " open" : ""}><summary><span><ha-icon icon="mdi:format-list-bulleted"></ha-icon>${escapeHtml(this._t(titleKey))}<em class="connected-count">${count}</em></span></summary><div class="connected-device-names">${names.map((item) => `<div><ha-icon icon="${this._escape(this._safeIcon(item.icon))}"></ha-icon><span class="device-name">${this._escape(item.name)}</span>${Number.isFinite(item.connectionTimestamp) ? `<small class="device-connection-date"><em>${escapeHtml(this._t(key === "connected" ? "connected_since" : "last_connection"))}</em>${this._escape(this._formatTrackerConnectionTimestamp(item.connectionTimestamp))}</small>` : ""}</div>`).join("")}</div></details>`
 			: "";
 		const connectedList = this._config.show_connected_devices_list !== false
 			? renderList("connected", "connected_devices_list", connectedNames, `${stats.home} / ${stats.home + stats.away}`)
@@ -2540,9 +2492,9 @@ class FreeboxCard extends HTMLElement {
 			? renderList("away", "away_devices_list", awayNames, `${awayNames.length} / ${stats.home + stats.away}`, "away-devices-list")
 			: "";
 		return `<section class="panel detail-panel trackers-panel" data-section-key="devices">
-			<div class="section-title"><ha-icon icon="mdi:devices"></ha-icon>${this._t("device_trackers")}</div>
+			<div class="section-title"><ha-icon icon="mdi:devices"></ha-icon>${escapeHtml(this._t("device_trackers"))}</div>
 			${metrics.length ? `<div class="tracker-metrics">
-				${metrics.map(([icon, key, value, tone]) => `<div class="tracker-metric ${tone}"><ha-icon icon="${icon}"></ha-icon><div><strong>${value}</strong><span>${this._t(key)}</span></div></div>`).join("")}
+				${metrics.map(([icon, key, value, tone]) => `<div class="tracker-metric ${tone}"><ha-icon icon="${icon}"></ha-icon><div><strong>${value}</strong><span>${escapeHtml(this._t(key))}</span></div></div>`).join("")}
 			</div>` : ""}
 			${connectedList}
 			${awayList}
@@ -2552,7 +2504,7 @@ class FreeboxCard extends HTMLElement {
 	_detail(icon, label, value, tone = "") {
 		const toneClass = tone === true ? "danger" : tone;
 		const iconClass = toneClass === "danger" ? "danger" : "";
-		return `<div class="detail ${toneClass}"><ha-icon icon="${icon}" class="${iconClass}"></ha-icon><span>${label}</span><strong class="${toneClass}">${this._escape(value)}</strong></div>`;
+		return `<div class="detail ${escapeHtml(toneClass)}"><ha-icon icon="${escapeHtml(this._safeIcon(icon))}" class="${escapeHtml(iconClass)}"></ha-icon><span>${escapeHtml(label)}</span><strong class="${escapeHtml(toneClass)}">${this._escape(value)}</strong></div>`;
 	}
 
 	_getDebugScope() {
@@ -2674,16 +2626,16 @@ class FreeboxCard extends HTMLElement {
 		const group = (key, title, icon, entities, content) => {
 			if (!entities.length) return "";
 			const open = this._debugGroupsOpen[key] === true;
-			return `<details class="debug-group" data-debug-group="${key}"${open ? " open" : ""}><summary><span><ha-icon icon="${icon}"></ha-icon>${title}<small>${entities.length}</small></span><span class="debug-summary-actions"><button type="button" class="debug-export" data-debug-export="${key}" title="Save as JSON" aria-label="Save ${title} as JSON"><ha-icon icon="mdi:content-save-outline"></ha-icon></button><span class="debug-chevron"></span></span></summary><div class="debug-group-content">${content}</div></details>`;
+			return `<details class="debug-group" data-debug-group="${key}"${open ? " open" : ""}><summary><span><ha-icon icon="${escapeHtml(this._safeIcon(icon))}"></ha-icon>${escapeHtml(title)}<small>${entities.length}</small></span><span class="debug-summary-actions"><button type="button" class="debug-export" data-debug-export="${key}" title="Save as JSON" aria-label="Save ${escapeHtml(title)} as JSON"><ha-icon icon="mdi:content-save-outline"></ha-icon></button><span class="debug-chevron"></span></span></summary><div class="debug-group-content">${content}</div></details>`;
 		};
 		const freeboxName = scope.selected?.name_by_user || scope.selected?.name || "Freebox";
 		const freeboxModel = scope.selected?.model || this._getFreeboxModel() || "";
 		const freeboxDeviceId = scope.selected?.id || this._getSelectedDeviceId() || "Unavailable";
-		return `<section class="panel debug-panel" data-section-key="debug"><div class="section-title"><ha-icon icon="mdi:bug-outline"></ha-icon>${this._t("debug")}</div><div class="debug-scope-summary"><div><small>Freebox</small><strong>${this._escape(freeboxName)}</strong><span>${this._escape(freeboxModel)}</span><code title="${this._escape(freeboxDeviceId)}">${this._escape(freeboxDeviceId)}</code></div><div><small>Entity scope</small><strong>${scope.entities.length}</strong><span>${scope.groups.direct.length} direct · ${scope.groups.children.length} child · ${scope.groups.trackers.length} trackers · ${scope.groups.linked.length} linked</span></div></div><div class="debug-list">${group("direct", "Direct entities", "mdi:link-variant", scope.groups.direct, scope.groups.direct.map((entity) => this._debugEntityBlock(entity)).join(""))}${group("children", "Child devices", "mdi:harddisk", scope.groups.children, this._debugGroupedDevices(scope.groups.children, "Child"))}${group("trackers", "Network devices", "mdi:devices", scope.groups.trackers, this._debugGroupedDevices(scope.groups.trackers, "Tracker"))}${group("linked", "Linked UPnP", "mdi:lan-connect", scope.groups.linked, this._debugGroupedDevices(scope.groups.linked, "Linked UPnP", "normalized_hardware_identifier"))}</div></section>`;
+		return `<section class="panel debug-panel" data-section-key="debug"><div class="section-title"><ha-icon icon="mdi:bug-outline"></ha-icon>${escapeHtml(this._t("debug"))}</div><div class="debug-scope-summary"><div><small>Freebox</small><strong>${this._escape(freeboxName)}</strong><span>${this._escape(freeboxModel)}</span><code title="${this._escape(freeboxDeviceId)}">${this._escape(freeboxDeviceId)}</code></div><div><small>Entity scope</small><strong>${scope.entities.length}</strong><span>${scope.groups.direct.length} direct · ${scope.groups.children.length} child · ${scope.groups.trackers.length} trackers · ${scope.groups.linked.length} linked</span></div></div><div class="debug-list">${group("direct", "Direct entities", "mdi:link-variant", scope.groups.direct, scope.groups.direct.map((entity) => this._debugEntityBlock(entity)).join(""))}${group("children", "Child devices", "mdi:harddisk", scope.groups.children, this._debugGroupedDevices(scope.groups.children, "Child"))}${group("trackers", "Network devices", "mdi:devices", scope.groups.trackers, this._debugGroupedDevices(scope.groups.trackers, "Tracker"))}${group("linked", "Linked UPnP", "mdi:lan-connect", scope.groups.linked, this._debugGroupedDevices(scope.groups.linked, "Linked UPnP", "normalized_hardware_identifier"))}</div></section>`;
 	}
 
 	_escape(value) {
-		return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
+		return escapeHtml(value);
 	}
 
 	_styles() {
@@ -3051,33 +3003,6 @@ class FreeboxCardEditor extends HTMLElement {
 		layout: "mdi:view-dashboard-edit-outline",
 	};
 
-	static VISIBILITY_FIELDS = new Set([
-		"show_internet",
-		"show_system",
-		"show_hardware",
-		"show_storage_raid",
-		"show_fans",
-		"show_temperatures",
-		"show_debug",
-		"show_header",
-		"show_card_background",
-		"show_wifi_button",
-		"show_reboot_button",
-		"show_admin_console_button",
-		"show_bandwidth_history",
-		"show_network_quality_history",
-		"show_live_metrics",
-		"show_history_maximums",
-		"enable_history_zoom",
-		"show_devices",
-		"show_connected_tile",
-		"show_disconnected_tile",
-		"show_disabled_tile",
-		"show_total_tile",
-		"show_connected_devices_list",
-		"show_disconnected_devices_list",
-		"show_telephony",
-	]);
 
 	static _getDeepActiveElement() {
 		let active = document.activeElement;
@@ -3101,6 +3026,7 @@ class FreeboxCardEditor extends HTMLElement {
 
 	setConfig(config) {
 		this._config = { ...config };
+		this._pingDefaultsInitialized = ["latency_entity", "packet_loss_entity"].every((key) => Object.prototype.hasOwnProperty.call(this._config, key));
 		if (!this._rendered) {
 			this._render();
 			this._rendered = true;
@@ -3137,16 +3063,16 @@ class FreeboxCardEditor extends HTMLElement {
 	}
 
 	_sectionSummary(icon, title) {
-		return `<summary><span class="section-title"><ha-icon icon="${icon}"></ha-icon>${title}</span></summary>`;
+		return `<summary><span class="section-title"><ha-icon icon="${escapeHtml(icon)}"></ha-icon>${escapeHtml(title)}</span></summary>`;
 	}
 
 	_entitySelector(key, label, filter) {
-		return `<div class="field entity-override"><span>${label}</span><ha-entity-picker data-config="${key}" data-filter="${filter}"></ha-entity-picker></div>`;
+		return `<div class="field entity-override"><span>${escapeHtml(label)}</span><ha-entity-picker data-config="${escapeHtml(key)}" data-filter="${escapeHtml(filter)}"></ha-entity-picker></div>`;
 	}
 
 	_switchRow(key, label, capability = "") {
 		const messageKey = capability ? `unsupported_${capability}` : "";
-		return `<div class="switch-option"${capability ? ` data-capability-option="${capability}"` : ""}><div class="switch-row"><span class="switch-label">${label}</span><ha-switch data-config="${key}"></ha-switch></div>${messageKey ? `<div class="capability-message" hidden>${this._et(messageKey)}</div>` : ""}</div>`;
+		return `<div class="switch-option"${capability ? ` data-capability-option="${escapeHtml(capability)}"` : ""}><div class="switch-row"><span class="switch-label">${escapeHtml(label)}</span><ha-switch data-config="${escapeHtml(key)}"></ha-switch></div>${messageKey ? `<div class="capability-message" hidden>${escapeHtml(this._et(messageKey))}</div>` : ""}</div>`;
 	}
 
 	_getCapabilitySupport() {
@@ -3160,7 +3086,7 @@ class FreeboxCardEditor extends HTMLElement {
 		resolver._discoveryDeviceId = "";
 		resolver._discoveryResult = null;
 		const entities = resolver._resolveEntities();
-		const available = (id) => { const state=this._hass.states?.[id]?.state; return Boolean(state && !["unknown","unavailable"].includes(state)); };
+		const available = (id) => isEntityAvailable(this._hass, id);
 		return {
 			wifi: available(entities.wifi), reboot: available(entities.reboot),
 			storage_raid: [...(entities.hardwareStorage||[]), ...(entities.hardwareRaid||[])].some(available),
@@ -3198,36 +3124,36 @@ class FreeboxCardEditor extends HTMLElement {
 			const options = key === "internet"
 				? `<div class="section-suboptions">
 					<div class="option-group">
-						<div class="option-group-title"><ha-icon icon="mdi:gauge"></ha-icon><span>${this._et("live_metrics")}</span></div>
+						<div class="option-group-title"><ha-icon icon="mdi:gauge"></ha-icon><span>${escapeHtml(this._et("live_metrics"))}</span></div>
 						<div class="option-group-content live-options">
 							${this._switchRow("show_live_metrics", this._et("show_live_metrics"))}
-							<div class="bandwidth-limits"><label>${this._et("download_bandwidth")}<input data-config="download_bandwidth" type="number" min="0" step="1" placeholder="10000"></label><label>${this._et("upload_bandwidth")}<input data-config="upload_bandwidth" type="number" min="0" step="1" placeholder="900"></label></div>
+							<div class="bandwidth-limits"><label>${escapeHtml(this._et("download_bandwidth"))}<input data-config="download_bandwidth" type="number" min="0" step="1" placeholder="10000"></label><label>${escapeHtml(this._et("upload_bandwidth"))}<input data-config="upload_bandwidth" type="number" min="0" step="1" placeholder="900"></label></div>
 							<div class="bandwidth-latency">${this._entitySelector("latency_entity", this._et("latency_entity"), "sensor")}${this._entitySelector("packet_loss_entity", this._et("packet_loss_entity"), "sensor")}</div>
 						</div>
 					</div>
 					<div class="option-group">
-						<div class="option-group-title"><ha-icon icon="mdi:chart-line"></ha-icon><span>${this._et("history_settings")}</span></div>
+						<div class="option-group-title"><ha-icon icon="mdi:chart-line"></ha-icon><span>${escapeHtml(this._et("history_settings"))}</span></div>
 						<div class="option-group-content history-options">
-							<div class="history-primary">${this._switchRow("show_bandwidth_history", this._et("show_bandwidth_history"))}${this._switchRow("show_network_quality_history", this._et("show_network_quality_history"))}<label>${this._et("history_hours")}<input data-config="history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label></div>
+							<div class="history-primary">${this._switchRow("show_bandwidth_history", this._et("show_bandwidth_history"))}${this._switchRow("show_network_quality_history", this._et("show_network_quality_history"))}<label>${escapeHtml(this._et("history_hours"))}<input data-config="history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label></div>
 							<div class="history-secondary">${this._switchRow("show_history_maximums", this._et("show_history_maximums"))}${this._switchRow("enable_history_zoom", this._et("enable_history_zoom"))}</div>
 						</div>
 					</div>
 				</div>`
 				: key === "system"
-					? `<div class="section-suboptions">${this._switchRow("show_admin_console_button", this._et("show_admin_console_button"))}<label>${this._et("admin_console_ip")}<input data-config="admin_console_ip" type="text" inputmode="decimal" autocomplete="off" placeholder="mafreebox.freebox.fr"></label>${this._switchRow("show_wifi_button", this._et("show_wifi_button"), "wifi")}${this._switchRow("show_reboot_button", this._et("show_reboot_button"), "reboot")}</div>`
+					? `<div class="section-suboptions">${this._switchRow("show_admin_console_button", this._et("show_admin_console_button"))}<label>${escapeHtml(this._et("admin_console_ip"))}<input data-config="admin_console_ip" type="text" inputmode="decimal" autocomplete="off" placeholder="mafreebox.freebox.fr"></label>${this._switchRow("show_wifi_button", this._et("show_wifi_button"), "wifi")}${this._switchRow("show_reboot_button", this._et("show_reboot_button"), "reboot")}</div>`
 				: key === "hardware"
-					? `<div class="section-suboptions"><div class="option-group-content">${this._switchRow("show_storage_raid", this._et("show_storage_raid"), "storage_raid")}${this._switchRow("show_fans", this._et("show_fans"), "fans")}${this._switchRow("show_temperatures", this._et("show_temperatures"), "temperatures")}<label>${this._et("hardware_history_hours")}<input data-config="hardware_history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label></div></div>`
+					? `<div class="section-suboptions"><div class="option-group-content">${this._switchRow("show_storage_raid", this._et("show_storage_raid"), "storage_raid")}${this._switchRow("show_fans", this._et("show_fans"), "fans")}${this._switchRow("show_temperatures", this._et("show_temperatures"), "temperatures")}<label>${escapeHtml(this._et("hardware_history_hours"))}<input data-config="hardware_history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label></div></div>`
 					: key === "devices"
 						? `<div class="section-suboptions"><div class="option-group-content">${this._switchRow("show_connected_tile", this._et("show_connected_tile"))}${this._switchRow("show_disconnected_tile", this._et("show_disconnected_tile"))}${this._switchRow("show_disabled_tile", this._et("show_disabled_tile"))}${this._switchRow("show_total_tile", this._et("show_total_tile"))}${this._switchRow("show_connected_devices_list", this._et("show_connected_devices_list"))}${this._switchRow("show_disconnected_devices_list", this._et("show_disconnected_devices_list"))}</div></div>`
 						: "";
-			return `<div class="section-order-item" data-section-key="${key}"><div class="section-order-row${hasOptions ? " expandable" : ""}" ${hasOptions ? `data-section-expand="${key}" role="button" tabindex="0" aria-expanded="${this._layoutSectionsOpen.has(key)}"` : ""}><span class="drag-handle" draggable="true" title="${this._et("drag_section")}" aria-label="${this._et("drag_section")}" tabindex="0"><ha-icon icon="mdi:drag"></ha-icon></span><ha-icon class="section-icon" icon="${section.icon}"></ha-icon><span class="section-label">${section.label}</span><ha-switch data-config="${section.visibility}"></ha-switch>${hasOptions ? `<span class="section-expand" aria-hidden="true"><ha-icon icon="mdi:chevron-down"></ha-icon></span>` : `<span class="section-expand-spacer"></span>`}</div>${hasOptions ? `<div class="section-options${this._layoutSectionsOpen.has(key) ? " open" : ""}">${options}</div>` : ""}</div>`;
+			return `<div class="section-order-item" data-section-key="${escapeHtml(key)}"><div class="section-order-row${hasOptions ? " expandable" : ""}" ${hasOptions ? `data-section-expand="${escapeHtml(key)}" role="button" tabindex="0" aria-expanded="${this._layoutSectionsOpen.has(key)}"` : ""}><span class="drag-handle" draggable="true" title="${escapeHtml(this._et("drag_section"))}" aria-label="${escapeHtml(this._et("drag_section"))}" tabindex="0"><ha-icon icon="mdi:drag"></ha-icon></span><ha-icon class="section-icon" icon="${escapeHtml(section.icon)}"></ha-icon><span class="section-label">${escapeHtml(section.label)}</span><ha-switch data-config="${escapeHtml(section.visibility)}"></ha-switch>${hasOptions ? `<span class="section-expand" aria-hidden="true"><ha-icon icon="mdi:chevron-down"></ha-icon></span>` : `<span class="section-expand-spacer"></span>`}</div>${hasOptions ? `<div class="section-options${this._layoutSectionsOpen.has(key) ? " open" : ""}">${options}</div>` : ""}</div>`;
 		}).join("");
 	}
 
 	_renderCompactOptions() {
-		const group = (key, icon, title, content, extraClass = "") => `<details class="section-order-item compact-option-group ${extraClass}" data-compact-group="${key}"${this._compactGroupsOpen.has(key) ? " open" : ""}><summary class="compact-option-row"><ha-icon class="section-icon" icon="${icon}"></ha-icon><span class="section-label">${title}</span><span class="section-expand" aria-hidden="true"><ha-icon icon="mdi:chevron-down"></ha-icon></span></summary><div class="section-options compact-option-content open"><div class="section-suboptions">${content}</div></div></details>`;
-		const actions = `${this._switchRow("show_admin_console_button", this._et("show_admin_console_button"))}<label>${this._et("admin_console_ip")}<input data-config="admin_console_ip" type="text" inputmode="decimal" autocomplete="off" placeholder="mafreebox.freebox.fr"></label>${this._switchRow("show_wifi_button", this._et("show_wifi_button"), "wifi")}${this._switchRow("show_reboot_button", this._et("show_reboot_button"), "reboot")}`;
-		const metrics = `${this._switchRow("show_live_metrics", this._et("compact_bandwidth_metrics"), "bandwidth")}${this._switchRow("show_network_quality_history", this._et("compact_latency_metric"), "latency")}${this._entitySelector("latency_entity", this._et("latency_entity"), "sensor")}<label>${this._et("history_hours")}<input data-config="history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label>`;
+		const group = (key, icon, title, content, extraClass = "") => `<details class="section-order-item compact-option-group ${escapeHtml(extraClass)}" data-compact-group="${escapeHtml(key)}"${this._compactGroupsOpen.has(key) ? " open" : ""}><summary class="compact-option-row"><ha-icon class="section-icon" icon="${escapeHtml(icon)}"></ha-icon><span class="section-label">${escapeHtml(title)}</span><span class="section-expand" aria-hidden="true"><ha-icon icon="mdi:chevron-down"></ha-icon></span></summary><div class="section-options compact-option-content open"><div class="section-suboptions">${content}</div></div></details>`;
+		const actions = `${this._switchRow("show_admin_console_button", this._et("show_admin_console_button"))}<label>${escapeHtml(this._et("admin_console_ip"))}<input data-config="admin_console_ip" type="text" inputmode="decimal" autocomplete="off" placeholder="mafreebox.freebox.fr"></label>${this._switchRow("show_wifi_button", this._et("show_wifi_button"), "wifi")}${this._switchRow("show_reboot_button", this._et("show_reboot_button"), "reboot")}`;
+		const metrics = `${this._switchRow("show_live_metrics", this._et("compact_bandwidth_metrics"), "bandwidth")}${this._switchRow("show_network_quality_history", this._et("compact_latency_metric"), "latency")}${this._entitySelector("latency_entity", this._et("latency_entity"), "sensor")}<label>${escapeHtml(this._et("history_hours"))}<input data-config="history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label>`;
 		const status = `${this._switchRow("show_system", this._et("compact_system_status"), "system_status")}${this._switchRow("show_devices", this._et("compact_devices"))}${this._switchRow("show_storage_raid", this._et("compact_storage"), "storage_raid")}${this._switchRow("show_telephony", this._et("compact_missed_calls"), "missed_calls")}${this._switchRow("show_temperatures", this._et("compact_temperature"), "temperatures")}`;
 		return `<div class="compact-editor-options">${group("actions", "mdi:gesture-tap-button", this._et("header_actions"), actions, "compact-header-options")}${group("metrics", "mdi:chart-timeline-variant", this._et("live_metrics"), metrics)}${group("status", "mdi:information-outline", this._et("compact_content"), status)}</div>`;
 	}
@@ -3318,15 +3244,15 @@ class FreeboxCardEditor extends HTMLElement {
 			<details class="section"${this._config?.device_id ? "" : " open"}>
 			${this._sectionSummary(FreeboxCardEditor.SECTION_ICONS.general, this._et("general"))}
 			<div class="section-content">
-				<div class="field"><span>${this._et("device_id")}</span><ha-selector data-config="device_id"></ha-selector></div>
-				<label>${this._et("name")}<input data-config="name" type="text" placeholder="Freebox"></label>
-				<div class="field"><span>${this._et("language")}</span><ha-selector data-config="language"></ha-selector></div>
+				<div class="field"><span>${escapeHtml(this._et("device_id"))}</span><ha-selector data-config="device_id"></ha-selector></div>
+				<label>${escapeHtml(this._et("name"))}<input data-config="name" type="text" placeholder="Freebox"></label>
+				<div class="field"><span>${escapeHtml(this._et("language"))}</span><ha-selector data-config="language"></ha-selector></div>
 			</div>
 			</details>
 			<details class="section">
 				${this._sectionSummary(FreeboxCardEditor.SECTION_ICONS.layout, this._et("card_layout"))}
 				<div class="section-content">
-					<div class="field"><span>${this._et("layout_mode")}</span><ha-selector data-config="layout"></ha-selector></div><div class="layout-options">${this._switchRow("show_header", this._et("show_header"))}${this._switchRow("show_card_background", this._et("show_card_background"))}</div>
+					<div class="field"><span>${escapeHtml(this._et("layout_mode"))}</span><ha-selector data-config="layout"></ha-selector></div><div class="layout-options">${this._switchRow("show_header", this._et("show_header"))}${this._switchRow("show_card_background", this._et("show_card_background"))}</div>
 					${compactLayout ? this._renderCompactOptions() : `<div class="section-order-list">${this._renderSectionOrder()}</div>`}
 				</div>
 			</details>
@@ -3448,7 +3374,16 @@ class FreeboxCardEditor extends HTMLElement {
 
 	_findDefaultPacketLossEntity() {
 		if (!this._hass) return "";
-		return Object.keys(this._hass.states || {}).filter((entityId) => entityId.startsWith("sensor.")).filter((entityId) => { const state=this._hass.states[entityId]; const text=`${entityId} ${state?.attributes?.friendly_name||""}`.toLowerCase(); return /packet[_\s-]?loss|perte[_\s-]?de[_\s-]?paquets?/.test(text); }).sort((a,b)=>a.localeCompare(b))[0] || "";
+		return Object.values(this._hass.entities || {})
+			.filter((entity) => entity?.platform === "ping" && !entity.disabled_by && entity.entity_id?.startsWith("sensor."))
+			.filter((entity) => {
+				const state = this._hass.states[entity.entity_id];
+				if (!state) return false;
+				const text = [entity.translation_key, entity.entity_id, entity.name, entity.original_name, state.attributes?.friendly_name].filter(Boolean).join(" ").toLowerCase();
+				return /packet[_\s-]?loss|perte[_\s-]?de[_\s-]?paquets?/.test(text);
+			})
+			.map((entity) => entity.entity_id)
+			.sort((a, b) => a.localeCompare(b))[0] || "";
 	}
 
 	_initializeEntityPickers() {
