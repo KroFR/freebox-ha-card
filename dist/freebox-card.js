@@ -1202,35 +1202,6 @@ class FreeboxCard extends HTMLElement {
 			|| candidates.find((id) => /marquer[_\s-]*(les[_\s-]*)?appels?[_\s-]*(comme[_\s-]*)?lus?/.test(text(id)));
 	}
 
-	_findPingLatency() {
-		const registry = this._entityRegistry.length ? this._entityRegistry : Object.values(this._hass?.entities || {});
-		return registry
-			.filter((entity) => entity?.platform === "ping" && !entity.disabled_by && entity.entity_id?.startsWith("sensor."))
-			.filter((entity) => {
-				const state = this._hass.states[entity.entity_id];
-				if (!state) return false;
-				const name = [entity.entity_id, entity.name, entity.original_name, state.attributes?.friendly_name]
-					.filter(Boolean).join(" ").toLowerCase();
-				return /average|moyen/.test(name);
-			})
-			.map((entity) => entity.entity_id)
-			.sort((a, b) => a.localeCompare(b))[0];
-	}
-
-	_findPacketLoss() {
-		const configured = this._config?.packet_loss_entity;
-		if (configured && this._hass.states[configured]) return configured;
-		const candidates = Object.keys(this._hass.states || {})
-			.filter((entityId) => entityId.startsWith("sensor."))
-			.filter((entityId) => {
-				const state = this._hass.states[entityId];
-				const text = `${entityId} ${state?.attributes?.friendly_name || ""}`.toLowerCase();
-				return /packet[_\s-]?loss|perte[_\s-]?de[_\s-]?paquets?/.test(text);
-			})
-			.sort((a, b) => a.localeCompare(b));
-		return candidates[0] || "";
-	}
-
 	_resolveEntities() {
 		const discovered = this._discoverFreeboxEntities();
 		const mainEntityIds = this._getMainDeviceEntityIds();
@@ -1238,8 +1209,8 @@ class FreeboxCard extends HTMLElement {
 		return {
 			download: discovered.download || this._find("sensor", ["download", "telechargement", "vitesse_de_telechargement"]),
 			upload: discovered.upload || this._find("sensor", ["upload", "envoi", "vitesse_d_envoi"]),
-			latency: this._config?.latency_entity && this._hass.states[this._config.latency_entity] ? this._config.latency_entity : this._findPingLatency(),
-			packetLoss: this._findPacketLoss(),
+			latency: this._config?.latency_entity && this._hass.states[this._config.latency_entity] ? this._config.latency_entity : undefined,
+			packetLoss: this._config?.packet_loss_entity && this._hass.states[this._config.packet_loss_entity] ? this._config.packet_loss_entity : undefined,
 			uptime: discovered.uptime || fallbackUptime,
 			hardwareTemperatures: discovered.hardwareTemperatures.length ? discovered.hardwareTemperatures : mainEntityIds.filter((id) => this._hass.states[id]?.attributes?.device_class === "temperature"),
 			hardwareFans: discovered.hardwareFans.length ? discovered.hardwareFans : mainEntityIds.filter((id) => String(this._hass.states[id]?.attributes?.unit_of_measurement || "").toLowerCase() === "rpm"),
@@ -3103,6 +3074,7 @@ class FreeboxCardEditor extends HTMLElement {
 		super();
 		this._rendered = false;
 		this._autoDetectedDeviceId = "";
+		this._pingDefaultsInitialized = false;
 		this._detectionDevices = [];
 		this._detectionLoading = false;
 		this._layoutSectionsOpen = new Set();
@@ -3127,6 +3099,7 @@ class FreeboxCardEditor extends HTMLElement {
 			this._rendered = true;
 		}
 		this._applyAutoDetectedDevice();
+		this._applyAutoDetectedPingEntities();
 		this._updateValues();
 	}
 
@@ -3374,6 +3347,29 @@ class FreeboxCardEditor extends HTMLElement {
 		}
 	}
 
+	_applyAutoDetectedPingEntities() {
+		if (!this._hass || !this._config || this._pingDefaultsInitialized) return;
+		const keys = ["latency_entity", "packet_loss_entity"];
+		const missingKeys = keys.filter((key) => !Object.prototype.hasOwnProperty.call(this._config, key));
+		if (!missingKeys.length) {
+			this._pingDefaultsInitialized = true;
+			return;
+		}
+		const detected = {
+			latency_entity: this._findDefaultLatencyEntity(),
+			packet_loss_entity: this._findDefaultPacketLossEntity(),
+		};
+		const updates = Object.fromEntries(missingKeys.map((key) => [key, detected[key]]).filter(([, value]) => value));
+		if (!Object.keys(updates).length) return;
+		this._pingDefaultsInitialized = true;
+		this._config = { ...this._config, ...updates };
+		this.dispatchEvent(new CustomEvent("config-changed", {
+			detail: { config: { ...this._config } },
+			bubbles: true,
+			composed: true,
+		}));
+	}
+
 	_applyAutoDetectedDevice() {
 		if (!this._hass || !this._config || this._config.device_id)
 			return;
@@ -3560,7 +3556,7 @@ class FreeboxCardEditor extends HTMLElement {
 				element.hass = this._hass;
 				element.required = false;
 				element.hideClearIcon = false;
-				element.value = value ?? (key === "latency_entity" ? this._findDefaultLatencyEntity() : key === "packet_loss_entity" ? this._findDefaultPacketLossEntity() : "");
+				element.value = value ?? "";
 				return;
 			}
 			if (element.tagName === "HA-SWITCH") {
@@ -3590,7 +3586,8 @@ class FreeboxCardEditor extends HTMLElement {
 		}
 		const config = { ...this._config, [key]: value };
 		const defaultValue = FreeboxCard.FIELD_DEFAULTS[key];
-		if (value === "" || value === undefined || value === defaultValue) {
+		const keepEmptyEntityOverride = ["latency_entity", "packet_loss_entity"].includes(key) && value === "";
+		if (!keepEmptyEntityOverride && (value === "" || value === undefined || value === defaultValue)) {
 			delete config[key];
 		}
 		this._config = config;
