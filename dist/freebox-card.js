@@ -400,7 +400,7 @@ class FreeboxCard extends HTMLElement {
 	constructor() {
 		super();
 		this.attachShadow({ mode: "open" });
-		this._debugGroupsOpen = { configuration: false, trackers: false };
+		this._debugGroupsOpen = { direct: false, children: false, trackers: false, linked: false };
 		this._trackerListsOpen = { connected: false, away: false };
 		this._deviceRegistry = [];
 		this._entityRegistry = [];
@@ -1040,9 +1040,6 @@ class FreeboxCard extends HTMLElement {
 			if (domain === "sensor" && deviceClass === "temperature") result.hardwareTemperatures.push(entry.entity_id);
 			if (domain === "sensor" && unit === "rpm") result.hardwareFans.push(entry.entity_id);
 
-																																	 
-																							 
-																								  
 			if (domain === "sensor" && deviceClass === "duration" && unit === "s") assign("uptime", entry);
 			if ((domain === "sensor" || domain === "binary_sensor") && deviceClass === "connectivity") assign("wanStatus", entry);
 			if (domain === "sensor" && state.attributes?.state_class === "measurement" && unit === "calls") assign("missedCalls", entry);
@@ -1464,7 +1461,7 @@ class FreeboxCard extends HTMLElement {
 			hardware: () => this._config.show_hardware ? this._hardwareSection(e) : "",
 			telephony: () => this._config.show_telephony ? this._telephonySection(e) : "",
 			devices: () => this._config.show_devices && trackerStats.total ? this._deviceTrackersSection(trackerStats, trackerData.connectedNames, trackerData.awayNames) : "",
-			debug: () => this._config.show_debug ? this._debugSection(integrationEntities, integrationDevices) : "",
+			debug: () => this._config.show_debug ? this._debugSection() : "",
 		};
 		const sectionIcons = { internet: "mdi:speedometer", system: "mdi:server", hardware: "mdi:memory", telephony: "mdi:phone", devices: "mdi:devices", debug: "mdi:bug-outline" };
 		const renderedSections = Object.fromEntries(sectionOrder.map((key) => [key, sections[key]()]));
@@ -1505,6 +1502,13 @@ class FreeboxCard extends HTMLElement {
 		this.shadowRoot.querySelectorAll("details[data-debug-group]").forEach((element) => {
 			element.addEventListener("toggle", () => {
 				this._debugGroupsOpen[element.dataset.debugGroup] = element.open;
+			});
+		});
+		this.shadowRoot.querySelectorAll("[data-debug-export]").forEach((button) => {
+			button.addEventListener("click", (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				this._exportDebugGroup(button.dataset.debugExport);
 			});
 		});
 
@@ -2574,152 +2578,130 @@ class FreeboxCard extends HTMLElement {
 		return `<div class="detail ${toneClass}"><ha-icon icon="${icon}" class="${iconClass}"></ha-icon><span>${label}</span><strong class="${toneClass}">${this._escape(value)}</strong></div>`;
 	}
 
-	_getDebugDeviceAttributes() {
-		const devices = this._deviceRegistry.length
-			? this._deviceRegistry
-			: Object.values(this._hass?.devices || {});
-		const selectedDeviceId = this._getSelectedDeviceId();
-		const device = devices.find((item) => item.id === selectedDeviceId);
-		if (!device) return [];
-		const deviceName = device.name_by_user || device.name || device.id;
-		return Object.entries(device)
-			.filter(([key, value]) => value !== undefined && value !== null && value !== "" && !["id", "name", "name_by_user"].includes(key))
-			.sort(([a], [b]) => a.localeCompare(b))
-			.map(([key, value]) => ({ deviceName, key, value }));
+	_getDebugScope() {
+		const devices = this._getDeviceRegistry();
+		const entities = this._entityRegistry.length ? this._entityRegistry : Object.values(this._hass?.entities || {});
+		const selectedId = this._getSelectedDeviceId();
+		const integrationIds = this._getIntegrationDeviceIds();
+		const upnpId = this._getMatchingUpnpDeviceId();
+		const deviceById = new Map(devices.map((device) => [device.id, device]));
+		const classify = (entity) => entity.device_id === selectedId ? "Direct" : entity.device_id === upnpId ? "Linked UPnP" : entity.entity_id?.startsWith("device_tracker.") && integrationIds.has(entity.device_id) ? "Tracker" : integrationIds.has(entity.device_id) ? "Child" : "Outside";
+		const scoped = entities.filter((entity) => entity?.entity_id && classify(entity) !== "Outside").map((entity) => ({ ...entity, debugScope: classify(entity), debugDevice: deviceById.get(entity.device_id) })).sort((a,b) => a.entity_id.localeCompare(b.entity_id));
+		return {
+			selected: deviceById.get(selectedId) || null,
+			linked: deviceById.get(upnpId) || null,
+			children: [...integrationIds].filter((id) => id !== selectedId).map((id) => deviceById.get(id)).filter(Boolean),
+			groups: {
+				direct: scoped.filter((entity) => entity.debugScope === "Direct"),
+				children: scoped.filter((entity) => entity.debugScope === "Child"),
+				trackers: scoped.filter((entity) => entity.debugScope === "Tracker"),
+				linked: scoped.filter((entity) => entity.debugScope === "Linked UPnP"),
+			},
+			entities: scoped,
+		};
 	}
 
-	_getDebugExportEntities(group) {
-		const entities = this._getIntegrationEntities();
-		if (group === "trackers")
-			return entities.filter((entity) => entity.entity_id.startsWith("device_tracker."));
+	_debugDeviceData(device) {
+		if (!device) return null;
+		return Object.fromEntries(Object.entries(device).filter(([, value]) => value !== undefined && value !== null && value !== ""));
+	}
 
-		const selectedDeviceId = this._getSelectedDeviceId();
-		const mainFreeboxTracker = entities.find((entity) =>
-			entity.entity_id.startsWith("device_tracker.") && entity.device_id === selectedDeviceId
-		);
-		return entities.filter((entity) =>
-			!entity.entity_id.startsWith("device_tracker.") || entity.entity_id === mainFreeboxTracker?.entity_id
-		);
+	_debugEntityData(entity) {
+		const state = this._hass.states[entity.entity_id];
+		return {
+			entity_id: entity.entity_id,
+			scope: entity.debugScope,
+			device_id: entity.device_id || null,
+			platform: entity.platform || null,
+			config_entry_id: entity.config_entry_id || null,
+			disabled_by: entity.disabled_by || null,
+			state: state?.state ?? null,
+			last_changed: state?.last_changed ?? null,
+			last_updated: state?.last_updated ?? null,
+			attributes: state?.attributes || {},
+		};
+	}
+
+	_debugEntityBlock(entity) {
+		const data = this._debugEntityData(entity);
+		const disabled = Boolean(entity.disabled_by || entity.debugDevice?.disabled_by);
+		const rows = {
+			scope: data.scope,
+			platform: data.platform,
+			config_entry_id: data.config_entry_id,
+			state: data.state ?? "Unavailable",
+			unit: data.attributes?.unit_of_measurement || "",
+			device_class: data.attributes?.device_class || "",
+			...Object.fromEntries(Object.entries(data.attributes || {}).map(([key, value]) => [`attribute.${key}`, value])),
+		};
+		return `<div class="debug-entity"><div class="debug-row"><code>${this._escape(data.entity_id)}</code><strong class="${disabled ? "disabled" : ""}">${this._escape(disabled ? "Disabled" : data.state ?? "Unavailable")}</strong></div><div class="debug-attributes">${Object.entries(rows).map(([key, value]) => `<div class="debug-attribute"><code>${this._escape(key)}</code><span>${this._escape(typeof value === "object" ? JSON.stringify(value) : value)}</span></div>`).join("")}</div></div>`;
+	}
+
+	_debugDeviceWithEntities(device, entities, relation, match = null) {
+		if (!device) return "";
+		const deviceRows = Object.entries(this._debugDeviceData(device) || {}).filter(([key]) => !["id", "name", "name_by_user"].includes(key)).sort(([a], [b]) => a.localeCompare(b));
+		return `<div class="debug-device-group"><div class="debug-device-group-header"><span><small>${this._escape(relation)}</small><strong>${this._escape(device.name_by_user || device.name || device.id)}</strong></span><code>${this._escape(device.id)}</code></div>${match ? `<div class="debug-match"><code>match</code><span>${this._escape(match)}</span></div>` : ""}<details class="debug-device-metadata"><summary>Device registry</summary><div class="debug-attributes">${deviceRows.map(([key, value]) => `<div class="debug-attribute"><code>${this._escape(key)}</code><span>${this._escape(typeof value === "object" ? JSON.stringify(value) : value)}</span></div>`).join("")}</div></details><div class="debug-device-entities">${entities.map((entity) => this._debugEntityBlock(entity)).join("")}</div></div>`;
+	}
+
+	_debugGroupedDevices(entities, relation, match = null) {
+		const byDevice = new Map();
+		for (const entity of entities) {
+			if (!entity.device_id) continue;
+			if (!byDevice.has(entity.device_id)) byDevice.set(entity.device_id, { device: entity.debugDevice, entities: [] });
+			byDevice.get(entity.device_id).entities.push(entity);
+		}
+		return [...byDevice.values()].sort((a, b) => String(a.device?.name_by_user || a.device?.name || a.device?.id).localeCompare(String(b.device?.name_by_user || b.device?.name || b.device?.id), this._getLanguage(), { sensitivity: "base" })).map(({ device, entities: rows }) => this._debugDeviceWithEntities(device, rows, relation, match)).join("");
+	}
+
+	_buildDebugExport(group) {
+		const scope = this._getDebugScope();
+		const deviceGroups = (entities, relation, match = null) => {
+			const byDevice = new Map();
+			for (const entity of entities) {
+				if (!byDevice.has(entity.device_id)) byDevice.set(entity.device_id, { device: entity.debugDevice, entities: [] });
+				byDevice.get(entity.device_id).entities.push(this._debugEntityData(entity));
+			}
+			return [...byDevice.values()].map(({ device, entities: rows }) => ({ relation, match, device: this._debugDeviceData(device), entities: rows }));
+		};
+		const payload = {
+			card_version: CARD_VERSION,
+			generated_at: new Date().toISOString(),
+			selected_freebox: { device_id: scope.selected?.id || null },
+			summary: { direct_entities: scope.groups.direct.length, child_entities: scope.groups.children.length, network_devices: scope.groups.trackers.length, linked_upnp_entities: scope.groups.linked.length },
+		};
+		if (group === "direct") payload.direct_entities = scope.groups.direct.map((entity) => this._debugEntityData(entity));
+		if (group === "children") payload.child_devices = deviceGroups(scope.groups.children, "Child");
+		if (group === "trackers") payload.network_devices = deviceGroups(scope.groups.trackers, "Tracker");
+		if (group === "linked") payload.linked_upnp_devices = deviceGroups(scope.groups.linked, "Linked UPnP", "normalized_hardware_identifier");
+		return payload;
 	}
 
 	_exportDebugGroup(group) {
-		if (!["configuration", "trackers"].includes(group)) return;
-		const entities = this._getDebugExportEntities(group);
-		const lines = [];
-		if (group === "configuration") {
-			const deviceAttributes = this._getDebugDeviceAttributes();
-			let currentDevice = "";
-			for (const attribute of deviceAttributes) {
-				if (attribute.deviceName !== currentDevice) {
-					if (currentDevice) lines.push("");
-					currentDevice = attribute.deviceName;
-					lines.push(`[device_attr: ${currentDevice}]`);
-				}
-				lines.push(`${attribute.key}: ${typeof attribute.value === "object" ? JSON.stringify(attribute.value) : String(attribute.value)}`);
-			}
-			if (deviceAttributes.length) lines.push("");
-		}
-		for (const entity of entities) {
-			const state = this._hass.states[entity.entity_id];
-			const disabled = Boolean(entity.disabled_by);
-			lines.push(`[${entity.entity_id}]`);
-			lines.push(`state: ${disabled ? "Disabled" : (state?.state ?? "Unavailable")}`);
-			if (state) {
-				for (const [key, value] of Object.entries(state.attributes || {}).sort(([a], [b]) => a.localeCompare(b)))
-					lines.push(`${key}: ${typeof value === "object" ? JSON.stringify(value) : String(value)}`);
-			}
-			lines.push("");
-		}
-		const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+		if (!["direct", "children", "trackers", "linked"].includes(group)) return;
+		const payload = this._buildDebugExport(group);
+		const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement("a");
 		link.href = url;
-		link.download = `freebox-debug-${group}-${new Date().toISOString().replace(/[:.]/g, "-")}.txt`;
+		link.download = `freebox-debug-${group}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+		document.body.appendChild(link);
 		link.click();
+		link.remove();
 		setTimeout(() => URL.revokeObjectURL(url), 0);
 	}
 
-	_debugSection(entities, devices) {
-		if (!entities.length && !devices.length)
-			return "";
-
-		const selectedDeviceId = this._getSelectedDeviceId();
-		const mainFreeboxTracker = entities.find((entity) =>
-			entity.entity_id.startsWith("device_tracker.") &&
-			entity.device_id === selectedDeviceId
-		);
-		const configurationEntities = entities
-			.filter((entity) =>
-				!entity.entity_id.startsWith("device_tracker.") ||
-				entity.entity_id === mainFreeboxTracker?.entity_id
-			)
-			.sort((a, b) => a.entity_id.localeCompare(b.entity_id));
-		const deviceAttributes = this._getDebugDeviceAttributes();
-		const trackerEntities = entities
-			.filter((entity) => entity.entity_id.startsWith("device_tracker."))
-			.sort((a, b) => {
-				const enabledOrder = Number(Boolean(a.disabled_by)) - Number(Boolean(b.disabled_by));
-				if (enabledOrder !== 0)
-					return enabledOrder;
-
-				const aName = this._hass.states[a.entity_id]?.attributes?.friendly_name || a.name || a.original_name || a.entity_id;
-				const bName = this._hass.states[b.entity_id]?.attributes?.friendly_name || b.name || b.original_name || b.entity_id;
-				return String(aName).localeCompare(String(bName), this._getLanguage(), { sensitivity: "base" });
-			});
-		const totalDevices = trackerEntities.length;
-		const enabledDevices = trackerEntities.filter((entity) => !entity.disabled_by).length;
-		const disabledDevices = trackerEntities.filter((entity) => Boolean(entity.disabled_by)).length;
-		const renderEntity = (entity) => {
-			const entityId = entity.entity_id;
-			const state = this._hass.states[entityId];
-			const disabled = Boolean(entity.disabled_by);
-			const value = disabled
-				? "Disabled"
-				: (state ? this._formatEntity(entityId, this._t("unavailable")) : this._t("unavailable"));
-			const attributes = state
-				? Object.entries(state.attributes || {})
-					.sort(([a], [b]) => a.localeCompare(b))
-					.map(([key, attributeValue]) => {
-						const formatted = typeof attributeValue === "object" ? JSON.stringify(attributeValue) : String(attributeValue);
-						return `<div class="debug-attribute"><code>${this._escape(key)}</code><span>${this._escape(formatted)}</span></div>`;
-					}).join("")
-				: "";
-
-			return `<div class="debug-entity">
-				<div class="debug-row"><code>${this._escape(entityId)}</code><strong class="${disabled ? "disabled" : ""}">${this._escape(value)}</strong></div>
-				${attributes ? `<div class="debug-attributes">${attributes}</div>` : ""}
-			</div>`;
+	_debugSection() {
+		const scope = this._getDebugScope();
+		if (!scope.selected && !scope.entities.length) return "";
+		const group = (key, title, icon, entities, content) => {
+			if (!entities.length) return "";
+			const open = this._debugGroupsOpen[key] === true;
+			return `<details class="debug-group" data-debug-group="${key}"${open ? " open" : ""}><summary><span><ha-icon icon="${icon}"></ha-icon>${title}<small>${entities.length}</small></span><span class="debug-summary-actions"><button type="button" class="debug-export" data-debug-export="${key}" title="Save as JSON" aria-label="Save ${title} as JSON"><ha-icon icon="mdi:content-save-outline"></ha-icon></button><span class="debug-chevron"></span></span></summary><div class="debug-group-content">${content}</div></details>`;
 		};
-
-		const renderGroup = (key, title, icon, groupEntities, counters = "", showDefaultCount = true, prefix = "") => {
-			if (!groupEntities.length && !prefix)
-				return "";
-			const open = Boolean(this._debugGroupsOpen[key]);
-			const extraCount = key === "configuration" && deviceAttributes.length ? 1 : 0;
-			const defaultCount = showDefaultCount ? `<small>${groupEntities.length + extraCount}</small>` : "";
-			return `<details class="debug-group" data-debug-group="${key}" ${open ? "open" : ""}>
-				<summary><span><ha-icon icon="${icon}"></ha-icon>${title}${defaultCount}${counters}</span><span class="debug-summary-actions"><button type="button" class="debug-export" data-debug-export="${key}" title="Save as text file" aria-label="Save ${title} as text file"><ha-icon icon="mdi:content-save-outline"></ha-icon></button><span class="debug-chevron" aria-hidden="true"></span></span></summary>
-				<div class="debug-group-content">${prefix}${groupEntities.map(renderEntity).join("")}</div>
-			</details>`;
-		};
-
-		const deviceAttributeHtml = deviceAttributes.length ? (() => {
-			const groups = new Map();
-			for (const attribute of deviceAttributes) {
-				if (!groups.has(attribute.deviceName)) groups.set(attribute.deviceName, []);
-				groups.get(attribute.deviceName).push(attribute);
-			}
-			return [...groups.entries()].map(([deviceName, attributes]) => `<div class="debug-device-attrs"><div class="debug-device-attrs-title"><code>device_attr</code><span>${this._escape(deviceName)}</span></div><div class="debug-attributes">${attributes.map(({ key, value }) => { const formatted = typeof value === "object" ? JSON.stringify(value) : String(value); return `<div class="debug-attribute"><code>${this._escape(key)}</code><span>${this._escape(formatted)}</span></div>`; }).join("")}</div></div>`).join("");
-		})() : "";
-
-		const trackerCounters = `<span class="tracker-count total" title="Total devices">${totalDevices}</span><span class="tracker-count enabled" title="Connected or disconnected devices">${enabledDevices}</span><span class="tracker-count disabled" title="Disabled devices">${disabledDevices}</span>`;
-		return `<section class="panel debug-panel" data-section-key="debug">
-			<div class="section-title"><ha-icon icon="mdi:bug-outline"></ha-icon>${this._t("debug")}</div>
-			<div class="debug-list">
-				${renderGroup("configuration", "Configuration", "mdi:cog-outline", configurationEntities, "", true, deviceAttributeHtml)}
-				${renderGroup("trackers", "Device trackers", "mdi:devices", trackerEntities, trackerCounters, false)}
-			</div>
-		</section>`;
+		const freeboxName = scope.selected?.name_by_user || scope.selected?.name || "Freebox";
+		const freeboxModel = scope.selected?.model || this._getFreeboxModel() || "";
+		const freeboxDeviceId = scope.selected?.id || this._getSelectedDeviceId() || "Unavailable";
+		return `<section class="panel debug-panel" data-section-key="debug"><div class="section-title"><ha-icon icon="mdi:bug-outline"></ha-icon>${this._t("debug")}</div><div class="debug-scope-summary"><div><small>Freebox</small><strong>${this._escape(freeboxName)}</strong><span>${this._escape(freeboxModel)}</span><code title="${this._escape(freeboxDeviceId)}">${this._escape(freeboxDeviceId)}</code></div><div><small>Entity scope</small><strong>${scope.entities.length}</strong><span>${scope.groups.direct.length} direct · ${scope.groups.children.length} child · ${scope.groups.trackers.length} trackers · ${scope.groups.linked.length} linked</span></div></div><div class="debug-list">${group("direct", "Direct entities", "mdi:link-variant", scope.groups.direct, scope.groups.direct.map((entity) => this._debugEntityBlock(entity)).join(""))}${group("children", "Child devices", "mdi:harddisk", scope.groups.children, this._debugGroupedDevices(scope.groups.children, "Child"))}${group("trackers", "Network devices", "mdi:devices", scope.groups.trackers, this._debugGroupedDevices(scope.groups.trackers, "Tracker"))}${group("linked", "Linked UPnP", "mdi:lan-connect", scope.groups.linked, this._debugGroupedDevices(scope.groups.linked, "Linked UPnP", "normalized_hardware_identifier"))}</div></section>`;
 	}
 
 	_escape(value) {
@@ -3033,6 +3015,7 @@ class FreeboxCard extends HTMLElement {
 			@media (max-width:520px) { .tracker-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 			.debug-panel { padding:15px; }
 			.debug-list { display:grid; gap:10px; }
+			.debug-scope-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}.debug-scope-summary>div{display:grid;gap:3px;min-width:0;padding:9px 10px;border:1px solid var(--divider-color);border-radius:10px;background:var(--card-background-color)}.debug-scope-summary small,.debug-scope-summary span,.debug-scope-summary code{overflow:hidden;color:var(--secondary-text-color);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.debug-scope-line{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px}.debug-scope-line span{padding:2px 6px;border-radius:8px;color:var(--freebox-accent);background:color-mix(in srgb,var(--freebox-accent) 12%,transparent);font-size:9px;font-weight:700}.debug-scope-line small{overflow:hidden;color:var(--secondary-text-color);font-size:10px;text-overflow:ellipsis;white-space:nowrap}
 			.debug-group { overflow:hidden; border:1px solid var(--divider-color); border-radius:10px; background:var(--card-background-color); }
 			.debug-group summary { display:flex; align-items:center; justify-content:space-between; padding:11px 12px; cursor:pointer; color:var(--primary-text-color); list-style:none; user-select:none; }
 			.debug-group summary::-webkit-details-marker { display:none; }
@@ -3052,6 +3035,7 @@ class FreeboxCard extends HTMLElement {
 			.debug-group[open] .debug-chevron { transform:rotate(225deg); }
 			.debug-group[open] summary { border-bottom:1px solid var(--divider-color); }
 			.debug-group-content { padding:0 12px; }
+			.debug-device-group { padding:10px 0; border-top:1px solid var(--divider-color); } .debug-device-group:first-child { border-top:0; } .debug-device-group-header { display:flex; align-items:start; justify-content:space-between; gap:12px; padding:2px 0 8px; } .debug-device-group-header span { display:grid; gap:2px; min-width:0; } .debug-device-group-header small { color:var(--freebox-accent); font-size:9px; font-weight:700; text-transform:uppercase; } .debug-device-group-header strong { overflow:hidden; font-size:12px; text-overflow:ellipsis; white-space:nowrap; } .debug-device-group-header > code { color:var(--secondary-text-color); font-size:10px; overflow-wrap:anywhere; text-align:right; } .debug-device-entities { margin-left:10px; padding-left:10px; border-left:2px solid color-mix(in srgb,var(--freebox-accent) 35%,var(--divider-color)); } .debug-device-metadata { margin-bottom:8px; border:1px solid var(--divider-color); border-radius:8px; } .debug-device-metadata summary { padding:7px 9px; color:var(--secondary-text-color); font-size:10px; } .debug-device-metadata .debug-attributes { margin:0; border-radius:0 0 8px 8px; } .debug-match { display:grid; grid-template-columns:minmax(100px,.8fr) minmax(0,2fr); gap:12px; margin-bottom:8px; padding:6px 9px; border-radius:8px; background:color-mix(in srgb,var(--freebox-accent) 8%,transparent); font-size:10px; } .debug-match code { color:var(--secondary-text-color); } .debug-match span { text-align:right; }
 			.debug-device-attrs { padding:10px 0; border-top:1px solid var(--divider-color); }
 			.debug-device-attrs:first-child { border-top:0; }
 			.debug-device-attrs-title { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:7px; }
@@ -3067,7 +3051,7 @@ class FreeboxCard extends HTMLElement {
 			.debug-attribute code { color:var(--secondary-text-color); font-family:monospace; overflow-wrap:anywhere; }
 			.debug-attribute span { min-width:0; overflow-wrap:anywhere; text-align:right; }
 			@media (max-width:520px) { .internet-metrics { grid-template-columns:1fr; } }
-			@media (max-width:420px) { .debug-row, .debug-attribute { grid-template-columns:1fr; gap:3px; } .debug-row strong, .debug-attribute span { text-align:left; } }
+			@media (max-width:420px) { .debug-scope-summary { grid-template-columns:1fr; } .debug-row, .debug-attribute { grid-template-columns:1fr; gap:3px; } .debug-row strong, .debug-attribute span { text-align:left; } }
 			.empty { display:flex; align-items:center; gap:10px; padding:18px; border-radius:14px; color:var(--secondary-text-color); background:var(--secondary-background-color); }
 			.empty ha-icon { color:var(--freebox-accent); }
 			@container (max-width:420px) { .secondary-grid { grid-template-columns:1fr; } }
