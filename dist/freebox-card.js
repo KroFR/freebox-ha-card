@@ -55,6 +55,8 @@ const TRANSLATIONS = {
 			latency: "Latency",
 			packet_loss: "Packet loss",
 			network_quality_history: "Latency & packet loss history",
+			latency_history: "Latency history",
+			packet_loss_history: "Packet loss history",
 			excellent: "Excellent",
 			correct: "Fair",
 			poor: "Poor",
@@ -201,6 +203,8 @@ const TRANSLATIONS = {
 			latency: "Latence",
 			packet_loss: "Perte de paquets",
 			network_quality_history: "Historique latence et perte de paquets",
+			latency_history: "Historique de la latence",
+			packet_loss_history: "Historique de la perte de paquets",
 			excellent: "Excellent",
 			correct: "Correcte",
 			poor: "Mauvais",
@@ -1420,7 +1424,7 @@ class FreeboxCard extends HTMLElement {
 		const configuredOrder = Array.isArray(this._config.section_order) ? this._config.section_order : [];
 		const sectionOrder = [...new Set([...configuredOrder, ...defaultSectionOrder])].filter((key) => defaultSectionOrder.includes(key));
 		const sections = {
-			internet: () => this._config.show_internet && (e.download || e.upload || e.latency) ? this._internetSection(e, internetInfo) : "",
+			internet: () => this._config.show_internet && (e.download || e.upload || e.latency || e.packetLoss) ? this._internetSection(e, internetInfo) : "",
 			system: () => this._config.show_system ? this._systemInfoSection(e, internetInfo) : "",
 			hardware: () => this._config.show_hardware ? this._hardwareSection(e) : "",
 			telephony: () => this._config.show_telephony ? this._telephonySection(e) : "",
@@ -2166,11 +2170,13 @@ class FreeboxCard extends HTMLElement {
 
 	_networkQualityHistoryChart(latencyEntity, packetLossEntity) {
 		if (!this._config.show_network_quality_history || (!latencyEntity && !packetLossEntity)) return "";
+		const hasConfiguredNetworkQualityEntity = Boolean(latencyEntity || packetLossEntity);
+		if (!hasConfiguredNetworkQualityEntity) return "";
 		const { hours, start, end } = this._getVisibleHistoryWindow();
 		const bucketDuration = this._historyBucketDuration(end - start);
 		const latency = this._groupBandwidthHistory(this._networkQualityHistory.series[latencyEntity] || [], start, end, bucketDuration);
 		const packetLoss = this._groupBandwidthHistory(this._networkQualityHistory.series[packetLossEntity] || [], start, end, bucketDuration);
-		if (!latency.length && !packetLoss.length) return "";
+
 		const width = 600, height = 135;
 		const latencyPeak = Math.max(0, ...latency.map((point) => point.value));
 		const latencyTarget = Math.max(5, latencyPeak / .82);
@@ -2188,8 +2194,15 @@ class FreeboxCard extends HTMLElement {
 		const tickCount = 4;
 		const ticks = Array.from({ length: tickCount + 1 }, (_, index) => index / tickCount);
 		const grid = ticks.map((ratio) => `<line class="history-horizontal-grid" x1="0" y1="${(height * ratio).toFixed(1)}" x2="${width}" y2="${(height * ratio).toFixed(1)}"></line>`).join("");
-		const leftLabels = [...ticks].reverse().map((ratio) => `<span style="top:${(1-ratio)*100}%">${Math.round(latencyMax*ratio)}</span>`).join("");
-		const rightLabels = [...ticks].reverse().map((ratio) => `<span style="top:${(1-ratio)*100}%">${Math.round(lossMax*ratio)}</span>`).join("");
+		const hasLatency = Boolean(latencyEntity);
+		const hasPacketLoss = Boolean(packetLossEntity);
+		const qualityHistoryTitle = hasLatency && hasPacketLoss
+			? this._t("network_quality_history")
+			: hasLatency
+				? this._t("latency_history")
+				: this._t("packet_loss_history");
+		const leftLabels = hasLatency ? [...ticks].reverse().map((ratio) => `<span style="top:${(1-ratio)*100}%">${Math.round(latencyMax*ratio)}</span>`).join("") : hasPacketLoss ? [...ticks].reverse().map((ratio) => `<span style="top:${(1-ratio)*100}%">${Math.round(lossMax*ratio)}</span>`).join("") : "";
+		const rightLabels = hasLatency && hasPacketLoss ? [...ticks].reverse().map((ratio) => `<span style="top:${(1-ratio)*100}%">${Math.round(lossMax*ratio)}</span>`).join("") : "";
 		const marker = (series, maximum, cssClass, scaleMaximum, unit) => {
 			if (!series.length || maximum <= 0 || this._config.show_history_maximums === false) return "";
 			const point = series.reduce((best, item) => item.value > best.value ? item : best, series[0]);
@@ -2203,7 +2216,7 @@ class FreeboxCard extends HTMLElement {
 		const lossPeak = Math.max(0, ...packetLoss.map((point) => point.value));
 		const lossMaxMarker = marker(packetLoss, lossPeak, "loss", lossMax, "%");
 		this._networkQualityHoverData = { latency, packetLoss };
-		return `<div class="network-quality-history"><div class="history-title"><span>${this._t("network_quality_history")}</span>${this._config.enable_history_zoom === false ? `<small>${this._historyAverageLabel(bucketDuration)} · ${this._formatHistoryMaximum(hours)} h</small>` : ""}</div><div class="quality-chart" data-history-start="${start}" data-history-end="${end}" data-latency-max="${latencyMax}" data-loss-max="${lossMax}" data-history-tolerance="${bucketDuration}"><div class="quality-unit left">${this._t("latency")} (ms)</div><div class="quality-y left">${leftLabels}</div><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><defs><linearGradient id="freebox-latency-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8B5CF6" stop-opacity=".42"></stop><stop offset="100%" stop-color="#8B5CF6" stop-opacity=".06"></stop></linearGradient></defs>${grid}${latencyArea ? `<path class="quality-latency-area" d="${latencyArea}"></path>` : ""}${bars}${segments}${latencyMaxMarker}${lossMaxMarker}</svg><div class="quality-y right">${rightLabels}</div><div class="quality-unit right">${this._t("packet_loss")} (%)</div><div class="quality-hover-overlay"></div><div class="quality-cursor" hidden></div><span class="quality-hover-dot quality-hover-latency" hidden></span><span class="quality-hover-dot quality-hover-loss" hidden></span><div class="quality-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}"></div></div></div>`;
+		return `<div class="network-quality-history"><div class="history-title"><span>${qualityHistoryTitle}</span>${this._config.enable_history_zoom === false ? `<small>${this._historyAverageLabel(bucketDuration)} · ${this._formatHistoryMaximum(hours)} h</small>` : ""}</div><div class="quality-chart ${hasLatency ? "has-latency" : "no-latency"} ${hasPacketLoss ? "has-packet-loss" : "no-packet-loss"}" data-history-start="${start}" data-history-end="${end}" data-latency-max="${latencyMax}" data-loss-max="${lossMax}" data-history-tolerance="${bucketDuration}">${hasLatency ? `<div class="quality-unit left">${this._t("latency")} (ms)</div><div class="quality-y left">${leftLabels}</div>` : hasPacketLoss ? `<div class="quality-unit left packet-loss-only">${this._t("packet_loss")} (%)</div><div class="quality-y left packet-loss-only">${leftLabels}</div>` : ""}<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><defs><linearGradient id="freebox-latency-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8B5CF6" stop-opacity=".42"></stop><stop offset="100%" stop-color="#8B5CF6" stop-opacity=".06"></stop></linearGradient></defs>${grid}${latencyArea ? `<path class="quality-latency-area" d="${latencyArea}"></path>` : ""}${bars}${segments}${latencyMaxMarker}${lossMaxMarker}</svg>${hasLatency && hasPacketLoss ? `<div class="quality-y right">${rightLabels}</div><div class="quality-unit right">${this._t("packet_loss")} (%)</div>` : ""}<div class="quality-hover-overlay"></div><div class="quality-cursor" hidden></div>${hasLatency ? `<span class="quality-hover-dot quality-hover-latency" hidden></span>` : ""}${hasPacketLoss ? `<span class="quality-hover-dot quality-hover-loss" hidden></span>` : ""}<div class="quality-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}"></div></div></div>`;
 	}
 
 	_getHardwareHistoryHours() {
@@ -2847,6 +2860,8 @@ class FreeboxCard extends HTMLElement {
 			.history-empty { display:grid; place-items:center; box-sizing:border-box; min-height:173px; margin-top:14px; color:var(--secondary-text-color); font-size:11px; }
 			.network-quality-history { margin-top:14px; padding-top:12px; border-top:1px solid var(--divider-color); }.history-shared-toolbar + .network-quality-history{margin-top:8px;padding-top:0;border-top:0}
 			.quality-chart { position:relative; display:grid; grid-template-columns:0 30px minmax(0,1fr) 24px 11px; grid-template-rows:135px 24px; min-width:0; min-height:159px; margin-top:4px; }
+			.quality-chart.no-latency { grid-template-columns:0 30px minmax(0,1fr) 0 0; }
+			.quality-chart.no-packet-loss { grid-template-columns:0 30px minmax(0,1fr) 0 0; }
 			.quality-chart svg { grid-column:3; width:100%; height:135px; overflow:hidden; }
 			.quality-unit { display:flex; align-items:center; justify-content:center; height:135px; color:var(--primary-text-color); font-family:Helvetica,Arial,sans-serif; font-size:11px; font-weight:400; line-height:1; letter-spacing:1px; writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; }
 			.quality-unit.left { position:absolute; left:-8px; top:0; z-index:1; width:11px; grid-column:auto; } .quality-unit.right { position:relative; right:-8px; grid-column:5; transform:none; }
@@ -2858,6 +2873,8 @@ class FreeboxCard extends HTMLElement {
 			.quality-loss-bar { fill:#c62828; opacity:.88; }
 			.quality-chart .history-x { grid-column:3; }
 			.quality-hover-overlay { position:absolute; z-index:4; left:30px; right:35px; top:0; height:135px; cursor:crosshair; touch-action:pan-y; user-select:none; }
+			.quality-chart.no-latency .quality-hover-overlay { left:30px; right:0; }
+			.quality-chart.no-packet-loss .quality-hover-overlay { right:0; }
 			.quality-cursor { position:absolute; z-index:3; top:0; height:135px; border-left:1px dashed var(--secondary-text-color); pointer-events:none; opacity:.75; }
 			.quality-hover-dot { position:absolute; z-index:5; width:7px; height:7px; border:2px solid var(--card-background-color); border-radius:50%; transform:translate(-50%,-50%); pointer-events:none; }
 			.quality-hover-latency { background:#8B5CF6; } .quality-hover-loss { background:#c62828; }
@@ -2866,7 +2883,7 @@ class FreeboxCard extends HTMLElement {
 			.quality-tooltip i { display:inline-block; width:7px; height:7px; margin-right:5px; border-radius:50%; } .quality-tooltip i.latency { background:#8B5CF6; } .quality-tooltip i.loss { background:#c62828; }
 			.quality-max-marker { pointer-events:none; } .quality-max-marker line { stroke-width:1; vector-effect:non-scaling-stroke; } .quality-max-marker rect { opacity:.96; } .quality-max-marker text { fill:#fff; font-size:12px; font-weight:400; } .quality-max-marker.latency text { fill:#000; } .quality-max-marker.latency line,.quality-max-marker.latency circle { stroke:#8B5CF6; fill:#8B5CF6; } .quality-max-marker.latency rect { fill:#8B5CF6; } .quality-max-marker.loss line,.quality-max-marker.loss circle { stroke:#c62828; fill:#c62828; } .quality-max-marker.loss rect { fill:#c62828; }
 			ha-card.light-theme .quality-y, ha-card.light-theme .quality-unit { color:#202124; } ha-card.dark-theme .quality-y, ha-card.dark-theme .quality-unit { color:#fff; }
-			@media (max-width:520px) { .quality-chart { grid-template-columns:0 29px minmax(0,1fr) 23px 10px; } .quality-unit { font-size:10px; } .quality-unit.left { left:-8px; width:11px; } .quality-unit.right { right:-8px; } .quality-y { font-size:10px; } .quality-hover-overlay { left:29px; right:33px; } .quality-max-marker text { font-family:Helvetica,Arial,sans-serif; font-size:14px; } .quality-max-marker rect { transform-box:fill-box; transform-origin:center; transform:scale(1.22,1.28); } }
+			@media (max-width:520px) { .quality-chart { grid-template-columns:0 29px minmax(0,1fr) 23px 10px; } .quality-chart.no-latency { grid-template-columns:0 29px minmax(0,1fr) 0 0; } .quality-chart.no-packet-loss { grid-template-columns:0 29px minmax(0,1fr) 0 0; } .quality-unit { font-size:10px; } .quality-unit.left { left:-8px; width:11px; } .quality-unit.right { right:-8px; } .quality-y { font-size:10px; } .quality-hover-overlay { left:29px; right:33px; } .quality-chart.no-latency .quality-hover-overlay { left:29px; right:0; } .quality-chart.no-packet-loss .quality-hover-overlay { right:0; } .quality-max-marker text { font-family:Helvetica,Arial,sans-serif; font-size:14px; } .quality-max-marker rect { transform-box:fill-box; transform-origin:center; transform:scale(1.22,1.28); } }
 			.internet-metric { position:relative; display:grid; grid-template-columns:40px minmax(0,1fr); grid-template-rows:min-content min-content; column-gap:8px; align-items:center; min-width:0; padding:7px 8px; border:1px solid var(--divider-color); border-radius:12px; color:var(--primary-text-color); background:var(--card-background-color); font:inherit; text-align:left; }
 			.internet-metric svg { grid-row:1 / 3; width:40px; height:40px; transform:rotate(-90deg); }
 			.metric-icon { position:absolute; left:8px; top:calc(50% - 3px); display:flex; align-items:center; justify-content:center; width:40px; height:40px; transform:translateY(-50%); pointer-events:none; }
