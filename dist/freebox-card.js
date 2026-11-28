@@ -486,7 +486,7 @@ class FreeboxCard extends HTMLElement {
 	_getStructureSignature(hass = this._hass) {
 		if (!hass || !this._config) return "";
 		const resolved = this._resolveEntities();
-		const trackers = this._getIntegrationEntities().filter((entity) => entity.entity_id.startsWith("device_tracker.")).map((entity) => [entity.entity_id, entity.disabled_by || null, entity.device_id || null]);
+		const trackers = this._getScopedNetworkTrackers().map((entity) => [entity.entity_id, entity.disabled_by || null, entity.device_id || null]);
 		return JSON.stringify({
 			deviceId: this._getSelectedDeviceId(),
 			layout: this._config.layout,
@@ -1323,20 +1323,24 @@ class FreeboxCard extends HTMLElement {
 		return this._formatGraphDateTime(new Date(timestamp));
 	}
 
-	_getTrackerData(integrationEntities, integrationDeviceIds) {
+	_getScopedNetworkTrackers() {
+		const integrationDeviceIds = this._getIntegrationDeviceIds();
+		const devices = this._getDeviceRegistry();
+		const deviceById = new Map(devices.map((device) => [device.id, device]));
+		const registry = this._entityRegistry.length ? this._entityRegistry : Object.values(this._hass?.entities || {});
+		return registry
+			.filter((entity) => entity?.entity_id?.startsWith("device_tracker.") && integrationDeviceIds.has(entity.device_id))
+			.map((entity) => ({ ...entity, scopedDevice: deviceById.get(entity.device_id) || null }))
+			.sort((a, b) => a.entity_id.localeCompare(b.entity_id));
+	}
+
+	_getTrackerData() {
 		const stats = { total: 0, home: 0, away: 0, disabled: 0 };
 		const connectedNames = [];
 		const awayNames = [];
-		const devices = this._deviceRegistry.length
-			? this._deviceRegistry
-			: Object.values(this._hass?.devices || {});
-		const deviceById = new Map(devices.map((device) => [device.id, device]));
-		const discoveredTrackers = this._discoverFreeboxEntities().trackers;
-		const trackers = discoveredTrackers.length ? discoveredTrackers : integrationEntities.filter((entity) => entity.entity_id.startsWith("device_tracker."));
-
-		for (const entity of trackers) {
+		for (const entity of this._getScopedNetworkTrackers()) {
 			const state = this._hass.states[entity.entity_id];
-			const device = deviceById.get(entity.device_id);
+			const device = entity.scopedDevice;
 			const disabled = Boolean(entity.disabled_by || device?.disabled_by);
 			const name = state?.attributes?.friendly_name || entity.name || entity.original_name || entity.entity_id;
 			stats.total += 1;
@@ -1350,17 +1354,6 @@ class FreeboxCard extends HTMLElement {
 				awayNames.push({ name, icon: this._safeIcon(state?.attributes?.icon), connectionTimestamp: this._trackerConnectionTimestamp(state, false) });
 			}
 		}
-
-		if (this._deviceRegistry.length) {
-			const devicesWithEntities = new Set(integrationEntities.map((entity) => entity.device_id).filter(Boolean));
-			for (const deviceId of integrationDeviceIds) {
-				if (devicesWithEntities.has(deviceId))
-					continue;
-				stats.total += 1;
-				stats.disabled += 1;
-			}
-		}
-
 		const sortNames = (a, b) => String(a.name).localeCompare(String(b.name), this._getLanguage(), { sensitivity: "base" });
 		connectedNames.sort(sortNames);
 		awayNames.sort(sortNames);
@@ -1449,7 +1442,7 @@ class FreeboxCard extends HTMLElement {
 		const integrationDeviceIds = this._hass ? this._getIntegrationDeviceIds() : new Set();
 		const integrationDevices = this._deviceRegistry.filter((device) => integrationDeviceIds.has(device.id));
 		const trackerData = this._hass
-			? this._getTrackerData(integrationEntities, integrationDeviceIds)
+			? this._getTrackerData()
 			: { stats: { total: 0, home: 0, away: 0, disabled: 0 }, connectedNames: [], awayNames: [] };
 		const trackerStats = trackerData.stats;
 		const defaultSectionOrder = ["internet", "system", "hardware", "telephony", "devices", "debug"];
@@ -2586,7 +2579,8 @@ class FreeboxCard extends HTMLElement {
 		const upnpId = this._getMatchingUpnpDeviceId();
 		const deviceById = new Map(devices.map((device) => [device.id, device]));
 		const classify = (entity) => entity.device_id === selectedId ? "Direct" : entity.device_id === upnpId ? "Linked UPnP" : entity.entity_id?.startsWith("device_tracker.") && integrationIds.has(entity.device_id) ? "Tracker" : integrationIds.has(entity.device_id) ? "Child" : "Outside";
-		const scoped = entities.filter((entity) => entity?.entity_id && classify(entity) !== "Outside").map((entity) => ({ ...entity, debugScope: classify(entity), debugDevice: deviceById.get(entity.device_id) })).sort((a,b) => a.entity_id.localeCompare(b.entity_id));
+		const scopedTrackersById = new Map(this._getScopedNetworkTrackers().map((entity) => [entity.entity_id, entity]));
+		const scoped = entities.filter((entity) => entity?.entity_id && classify(entity) !== "Outside").map((entity) => ({ ...entity, debugScope: scopedTrackersById.has(entity.entity_id) ? "Tracker" : classify(entity), debugDevice: deviceById.get(entity.device_id) })).sort((a,b) => a.entity_id.localeCompare(b.entity_id));
 		return {
 			selected: deviceById.get(selectedId) || null,
 			linked: deviceById.get(upnpId) || null,
