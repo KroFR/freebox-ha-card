@@ -313,6 +313,9 @@ const TRANSLATIONS = {
 	},
 };
 
+/* ---------------------------------------------------------------------- */
+/* Shared utilities                                                       */
+/* ---------------------------------------------------------------------- */
 function resolveLanguage(hass, configuredLanguage = "auto") {
 	if (configuredLanguage !== "auto" && TRANSLATIONS[configuredLanguage]) return configuredLanguage;
 	const language = (hass?.locale?.language || hass?.language || "en").toLowerCase().split("-")[0];
@@ -1309,6 +1312,12 @@ class FreeboxCard extends HTMLElement {
 	_formatTrackerConnectionTimestamp(timestamp) {
 		if (!Number.isFinite(timestamp)) return "";
 		return this._formatGraphDateTime(new Date(timestamp));
+	}
+
+	_formatTrackerClipboardValue(name, timestamp) {
+		if (!Number.isFinite(timestamp)) return `${String(name ?? "")};;`;
+		const value = new Date(timestamp);
+		return `${String(name ?? "")};${this._formatGraphDate(value)};${this._formatGraphTime(value, "popup")}`;
 	}
 
 	_getScopedNetworkTrackers() {
@@ -2511,7 +2520,7 @@ class FreeboxCard extends HTMLElement {
 			this._config.show_total_tile !== false ? ["mdi:devices", "total_devices", stats.total, "total"] : null,
 		].filter(Boolean);
 		const renderList = (key, titleKey, names, count, itemClass = "") => names.length
-			? `<details class="connected-devices-list ${itemClass}" data-tracker-list="${key}"${this._collapsedSections[`tracker_${key}_open`] === true ? " open" : ""}><summary><span><ha-icon icon="mdi:format-list-bulleted"></ha-icon>${escapeHtml(this._t(titleKey))}<em class="connected-count">${count}</em></span></summary><div class="connected-device-names">${names.map((item) => `<div><ha-icon icon="${this._escape(this._safeIcon(item.icon))}"></ha-icon><span class="device-name">${this._escape(item.name)}</span>${Number.isFinite(item.connectionTimestamp) ? `<small class="device-connection-date"><em>${escapeHtml(this._t(key === "connected" ? "connected_since" : "last_connection"))}</em>${this._escape(this._formatTrackerConnectionTimestamp(item.connectionTimestamp))}</small>` : ""}</div>`).join("")}</div></details>`
+			? `<details class="connected-devices-list ${itemClass}" data-tracker-list="${key}"${this._collapsedSections[`tracker_${key}_open`] === true ? " open" : ""}><summary><span><ha-icon icon="mdi:format-list-bulleted"></ha-icon>${escapeHtml(this._t(titleKey))}<em class="connected-count">${count}</em></span></summary><div class="connected-device-names">${names.map((item) => { const copyValue = this._formatTrackerClipboardValue(item.name, item.connectionTimestamp); return `<div><ha-icon icon="${this._escape(this._safeIcon(item.icon))}"></ha-icon><button type="button" class="device-name device-name-copy" data-copy-value="${this._escape(copyValue)}" title="${escapeHtml(this._t("copy_value"))}" aria-label="${escapeHtml(this._t("copy_value"))}"><span>${this._escape(item.name)}</span></button>${Number.isFinite(item.connectionTimestamp) ? `<small class="device-connection-date"><em>${escapeHtml(this._t(key === "connected" ? "connected_since" : "last_connection"))}</em>${this._escape(this._formatTrackerConnectionTimestamp(item.connectionTimestamp))}</small>` : ""}</div>`; }).join("")}</div></details>`
 			: "";
 		const connectedList = this._config.show_connected_devices_list !== false
 			? renderList("connected", "connected_devices_list", connectedNames, `${stats.home} / ${stats.home + stats.away}`)
@@ -3028,6 +3037,10 @@ class FreeboxCard extends HTMLElement {
 			.connected-device-names ha-icon { --mdc-icon-size:14px; flex:0 0 14px; color:#43a047; }
 			.away-devices-list .connected-device-names ha-icon { color:#f59e0b; }
 			.connected-device-names .device-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+			.connected-device-names .device-name-copy { display:flex; align-items:center; min-width:0; width:max-content; max-width:100%; margin:-5px -6px -5px 0; padding:5px 6px; border:0; border-radius:7px; color:var(--primary-text-color); background:transparent; font:inherit; font-size:12px; font-weight:600; text-align:left; }
+			.connected-device-names .device-name-copy span { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+			.connected-device-names .device-name-copy:hover { color:var(--primary-text-color); background:rgba(128,128,128,.10); }
+			.connected-device-names .device-name-copy.copied { color:#43a047; }
 			.device-connection-date { display:flex; align-items:center; gap:4px; color:var(--secondary-text-color); font-size:10px; font-weight:400; white-space:nowrap; }
 			.device-connection-date em { font-style:normal; opacity:.8; }
 			@media (max-width:420px) { .connected-device-names > div { grid-template-columns:14px minmax(0,1fr); } .device-connection-date { grid-column:2; margin-top:-2px; } }
