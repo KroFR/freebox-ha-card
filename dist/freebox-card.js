@@ -6,7 +6,7 @@
  * License: MIT
  */
 
-const CARD_VERSION = "2026.11.9";
+const CARD_VERSION = "2026.11.10";
 
 /* ---------------------------------------------------------------------- */
 /*  Languages                                                             */
@@ -449,8 +449,10 @@ class FreeboxCard extends HTMLElement {
 			safeConfig.section_order = [...new Set(source.section_order.filter((key) => allowedSections.has(key)))];
 		const previousHistoryHours = this._config?.history_hours;
 		const previousZoomEnabled = this._config?.enable_history_zoom;
+		const previousDeviceId = this._config?.device_id || "";
 		this._config = { ...FreeboxCard.FIELD_DEFAULTS, ...safeConfig };
 		if (previousHistoryHours !== this._config.history_hours || previousZoomEnabled !== this._config.enable_history_zoom) this._visibleHistoryWindow = null;
+		if (previousDeviceId !== (this._config.device_id || "")) this._resetDeviceScopedData();
 		this._lastRenderSignature = "";
 		this._render();
 	}
@@ -500,6 +502,8 @@ class FreeboxCard extends HTMLElement {
 		const entityIds = new Set();
 		for (const id of this._getDeviceEntities()) entityIds.add(id);
 		for (const entity of this._getIntegrationEntities()) if (entity?.entity_id) entityIds.add(entity.entity_id);
+		const matchedUpnpUptime = this._getMatchedUpnpUptimeEntity();
+		if (matchedUpnpUptime) entityIds.add(matchedUpnpUptime);
 		if (this._config.latency_entity) entityIds.add(this._config.latency_entity);
 		if (this._config.packet_loss_entity) entityIds.add(this._config.packet_loss_entity);
 		const states = [...entityIds].sort().map((entityId) => {
@@ -834,6 +838,70 @@ class FreeboxCard extends HTMLElement {
 		return getFreeboxDeviceIds(this._hass)[0] || "";
 	}
 
+	_resetDeviceScopedData() {
+		this._discoveryRegistrySource = null;
+		this._discoveryDeviceId = "";
+		this._discoveryResult = null;
+		this._bandwidthHistory = { key: "", loadedAt: 0, loading: false, series: {} };
+		this._networkQualityHistory = { key: "", loadedAt: 0, loading: false, series: {} };
+		this._hardwareHistory = { key: "", loadedAt: 0, loading: false, series: {} };
+		this._sharedHistoryTicks = null;
+		this._sharedHistoryWindow = null;
+		this._visibleHistoryWindow = null;
+	}
+
+	_normalizeHardwareIdentifier(value) {
+		return String(value || "").replace(/[^a-fA-F0-9]/g, "").toUpperCase();
+	}
+
+	_getDeviceRegistry() {
+		return this._deviceRegistry.length ? this._deviceRegistry : Object.values(this._hass?.devices || {});
+	}
+
+	_getMatchingUpnpDeviceId() {
+		const selectedDeviceId = this._getSelectedDeviceId();
+		if (!selectedDeviceId) return "";
+		const devices = this._getDeviceRegistry();
+		const selectedDevice = devices.find((device) => device.id === selectedDeviceId);
+		if (!selectedDevice) return "";
+		const selectedIds = new Set((selectedDevice.identifiers || [])
+			.map((identifier) => this._normalizeHardwareIdentifier(identifier?.[1]))
+			.filter((value) => value.length >= 12));
+		if (!selectedIds.size) return "";
+		const candidates = devices.filter((device) => device.id !== selectedDeviceId).filter((device) => {
+			const identifiers = device.identifiers || [];
+			const isUpnp = identifiers.some((identifier) => String(identifier?.[0] || "").toLowerCase().startsWith("upnp"));
+			if (!isUpnp) return false;
+			return identifiers.some((identifier) => selectedIds.has(this._normalizeHardwareIdentifier(identifier?.[1])));
+		});
+		return candidates.sort((a, b) => String(a.id).localeCompare(String(b.id)))[0]?.id || "";
+	}
+
+	_getMatchedUpnpUptimeEntity() {
+		const deviceId = this._getMatchingUpnpDeviceId();
+		if (!deviceId) return "";
+		const registry = this._entityRegistry.length ? this._entityRegistry : Object.values(this._hass?.entities || {});
+		const candidates = registry.filter((entry) => entry?.device_id === deviceId && !entry.disabled_by && entry.entity_id?.startsWith("sensor.")).filter((entry) => {
+			const state = this._hass?.states?.[entry.entity_id];
+			if (!state) return false;
+			const deviceClass = String(state.attributes?.device_class || "").toLowerCase();
+			const unit = String(state.attributes?.unit_of_measurement || "").trim().toLowerCase();
+			const text = [entry.entity_id, entry.translation_key, entry.name, entry.original_name, state.attributes?.friendly_name].filter(Boolean).join(" ").toLowerCase();
+			return (deviceClass === "duration" && unit === "s") || /uptime|temps_de_fonctionnement|temps de fonctionnement/.test(text);
+		});
+		return candidates.sort((a, b) => a.entity_id.localeCompare(b.entity_id))[0]?.entity_id || "";
+	}
+
+	_getMainDeviceEntityIds() {
+		const selectedDeviceId = this._getSelectedDeviceId();
+		if (!selectedDeviceId) return [];
+		const registry = this._entityRegistry.length ? this._entityRegistry : Object.values(this._hass?.entities || {});
+		return registry
+			.filter((entity) => entity?.device_id === selectedDeviceId && entity.entity_id)
+			.map((entity) => entity.entity_id)
+			.filter((entityId) => this._hass?.states?.[entityId]);
+	}
+
 	_getDeviceEntities() {
 		if (!this._hass)
 			return [];
@@ -883,6 +951,7 @@ class FreeboxCard extends HTMLElement {
 			: Object.values(this._hass?.devices || {});
 		const selectedDevice = devices.find((device) => device.id === selectedDeviceId);
 		const configEntryIds = new Set(selectedDevice?.config_entries || []);
+		if (selectedDeviceId) return configEntryIds;
 
 		if (!configEntryIds.size) {
 			for (const entity of this._entityRegistry.length ? this._entityRegistry : Object.values(this._hass?.entities || {})) {
@@ -952,10 +1021,13 @@ class FreeboxCard extends HTMLElement {
 		if (this._discoveryRegistrySource === source && this._discoveryDeviceId === selectedDeviceId && this._discoveryResult) return this._discoveryResult;
 		const integrationDeviceIds = this._getIntegrationDeviceIds();
 		const result = { hardwareTemperatures: [], hardwareFans: [], hardwareStorage: [], hardwareRaid: [], trackers: [] };
-		const candidates = registry.filter((entry) => entry?.entity_id && (integrationDeviceIds.size ? integrationDeviceIds.has(entry.device_id) : entry.platform === "freebox"));
-		const activeCandidates = candidates.filter((entry) => !entry.disabled_by);
+		const mainCandidates = registry.filter((entry) => entry?.entity_id && entry.device_id === selectedDeviceId);
+		const integrationCandidates = registry.filter((entry) => entry?.entity_id && integrationDeviceIds.has(entry.device_id));
+		const trackerCandidates = integrationCandidates.filter((entry) => entry.entity_id.startsWith("device_tracker."));
+		const activeCandidates = mainCandidates.filter((entry) => !entry.disabled_by);
+		const activeIntegrationCandidates = integrationCandidates.filter((entry) => !entry.disabled_by);
 		const assign = (key, entry) => { result[key] ??= entry.entity_id; };
-		result.trackers = candidates.filter((entry) => entry.entity_id.startsWith("device_tracker."));
+		result.trackers = trackerCandidates;
 		for (const entry of activeCandidates) {
 			const state = this._hass?.states?.[entry.entity_id];
 			if (!state) continue;
@@ -967,10 +1039,10 @@ class FreeboxCard extends HTMLElement {
 			if (domain === "device_tracker") continue;
 			if (domain === "sensor" && deviceClass === "temperature") result.hardwareTemperatures.push(entry.entity_id);
 			if (domain === "sensor" && unit === "rpm") result.hardwareFans.push(entry.entity_id);
-			const isDataSizeStorage = domain === "sensor" && state.attributes?.state_class === "measurement" && deviceClass === "data_size" && /free|available|libre|storage|disk/.test(text);
-			const isFreeSpacePercent = domain === "sensor" && unit === "%" && /free.?space|espace.?libre|storage.?free|disk.?free/.test(text);
-			if (isDataSizeStorage || isFreeSpacePercent) result.hardwareStorage.push(entry.entity_id);
-			if (domain === "binary_sensor" && /raid/.test(text)) result.hardwareRaid.push(entry.entity_id);
+
+																																	 
+																							 
+																								  
 			if (domain === "sensor" && deviceClass === "duration" && unit === "s") assign("uptime", entry);
 			if ((domain === "sensor" || domain === "binary_sensor") && deviceClass === "connectivity") assign("wanStatus", entry);
 			if (domain === "sensor" && state.attributes?.state_class === "measurement" && unit === "calls") assign("missedCalls", entry);
@@ -980,6 +1052,19 @@ class FreeboxCard extends HTMLElement {
 			if (domain === "sensor" && (/download|telechargement|téléchargement/.test(translationKey) || /download|telechargement|téléchargement/.test(text))) assign("download", entry);
 			if (domain === "sensor" && (/upload|envoi/.test(translationKey) || /upload|envoi/.test(text))) assign("upload", entry);
 		}
+		for (const entry of activeIntegrationCandidates) {
+			const state = this._hass?.states?.[entry.entity_id];
+			if (!state) continue;
+			const domain = entry.entity_id.split(".")[0];
+			const deviceClass = String(state.attributes?.device_class || "").toLowerCase();
+			const unit = String(state.attributes?.unit_of_measurement || "").trim().toLowerCase();
+			const text = [entry.translation_key, entry.entity_id, entry.name, entry.original_name, state.attributes?.friendly_name].filter(Boolean).join(" ").toLowerCase();
+			const isDataSizeStorage = domain === "sensor" && state.attributes?.state_class === "measurement" && deviceClass === "data_size" && /free|available|libre|storage|disk/.test(text);
+			const isFreeSpacePercent = domain === "sensor" && unit === "%" && /free.?space|espace.?libre|storage.?free|disk.?free/.test(text);
+			if (isDataSizeStorage || isFreeSpacePercent) result.hardwareStorage.push(entry.entity_id);
+			if (domain === "binary_sensor" && /raid/.test(text)) result.hardwareRaid.push(entry.entity_id);
+		}
+		result.uptime ??= this._getMatchedUpnpUptimeEntity() || undefined;
 		for (const key of ["hardwareTemperatures", "hardwareFans", "hardwareStorage", "hardwareRaid"]) result[key] = [...new Set(result[key])].sort();
 		this._discoveryRegistrySource = source;
 		this._discoveryDeviceId = selectedDeviceId;
@@ -1069,7 +1154,8 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_findWanStatus() {
-		const integrationEntities = this._getIntegrationEntities();
+		const selectedDeviceId = this._getSelectedDeviceId();
+		const integrationEntities = this._getIntegrationEntities().filter((entity) => entity.device_id === selectedDeviceId);
 		const registryById = new Map(integrationEntities.map((entity) => [entity.entity_id, entity]));
 		const candidates = integrationEntities
 			.map((entity) => entity.entity_id)
@@ -1099,7 +1185,7 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_findMissedCalls() {
-		const candidates = this._getIntegrationEntityIds().filter((entityId) => {
+		const candidates = this._getMainDeviceEntityIds().filter((entityId) => {
 			if (!entityId.startsWith("sensor."))
 				return false;
 			const attributes = this._hass.states[entityId]?.attributes || {};
@@ -1112,7 +1198,7 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_findMissedCallsReset() {
-		const candidates = this._getIntegrationEntityIds().filter((id) => id.startsWith("button."));
+		const candidates = this._getMainDeviceEntityIds().filter((id) => id.startsWith("button."));
 		const text = (id) => `${id} ${this._hass.states[id]?.attributes?.friendly_name || ""}`.toLowerCase();
 
 		return candidates.find((id) => /mark[_\s-]*calls?[_\s-]*(as[_\s-]*)?read/.test(text(id)))
@@ -1150,16 +1236,16 @@ class FreeboxCard extends HTMLElement {
 
 	_resolveEntities() {
 		const discovered = this._discoverFreeboxEntities();
-		const integrationIds = this._getIntegrationEntityIds();
-		const fallbackUptime = integrationIds.find((id) => id === "sensor.freebox_uptime" || /uptime|temps_de_fonctionnement/i.test(id));
+		const mainEntityIds = this._getMainDeviceEntityIds();
+		const fallbackUptime = mainEntityIds.find((id) => /uptime|temps_de_fonctionnement/i.test(id));
 		return {
 			download: discovered.download || this._find("sensor", ["download", "telechargement", "vitesse_de_telechargement"]),
 			upload: discovered.upload || this._find("sensor", ["upload", "envoi", "vitesse_d_envoi"]),
 			latency: this._config?.latency_entity && this._hass.states[this._config.latency_entity] ? this._config.latency_entity : this._findPingLatency(),
 			packetLoss: this._findPacketLoss(),
 			uptime: discovered.uptime || fallbackUptime,
-			hardwareTemperatures: discovered.hardwareTemperatures.length ? discovered.hardwareTemperatures : integrationIds.filter((id) => this._hass.states[id]?.attributes?.device_class === "temperature"),
-			hardwareFans: discovered.hardwareFans.length ? discovered.hardwareFans : integrationIds.filter((id) => String(this._hass.states[id]?.attributes?.unit_of_measurement || "").toLowerCase() === "rpm"),
+			hardwareTemperatures: discovered.hardwareTemperatures.length ? discovered.hardwareTemperatures : mainEntityIds.filter((id) => this._hass.states[id]?.attributes?.device_class === "temperature"),
+			hardwareFans: discovered.hardwareFans.length ? discovered.hardwareFans : mainEntityIds.filter((id) => String(this._hass.states[id]?.attributes?.unit_of_measurement || "").toLowerCase() === "rpm"),
 			hardwareStorage: discovered.hardwareStorage,
 			hardwareRaid: discovered.hardwareRaid,
 			missedCalls: discovered.missedCalls || this._findMissedCalls(),
