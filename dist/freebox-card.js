@@ -92,6 +92,8 @@ const TRANSLATIONS = {
 			reset_zoom: "Reset zoom",
 			pan_older: "Move to older data",
 			pan_newer: "Move to newer data",
+			copy_value: "Copy value",
+			copied: "Copied",
 		},
 		editor: {
 			device_id: "Freebox device",
@@ -239,6 +241,8 @@ const TRANSLATIONS = {
 			reset_zoom: "Réinitialiser le zoom",
 			pan_older: "Afficher des données plus anciennes",
 			pan_newer: "Afficher des données plus récentes",
+			copy_value: "Copier la valeur",
+			copied: "Copié",
 		},
 		editor: {
 			device_id: "Appareil Freebox",
@@ -1374,11 +1378,54 @@ class FreeboxCard extends HTMLElement {
 		});
 	}
 
+	async _copyToClipboard(value, element) {
+		const text = String(value ?? "");
+		if (!text) return;
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(text);
+			} else {
+				const textarea = document.createElement("textarea");
+				textarea.value = text;
+				textarea.setAttribute("readonly", "");
+				textarea.style.position = "fixed";
+				textarea.style.opacity = "0";
+				document.body.appendChild(textarea);
+				textarea.select();
+				document.execCommand("copy");
+				textarea.remove();
+			}
+		} catch (error) {
+			console.warn("[freebox-card] Unable to copy System value", error);
+			return;
+		}
+		if (!element) return;
+		const valueElement = element.querySelector("span");
+		const previousTitle = element.title;
+		const previousText = valueElement?.textContent ?? text;
+		clearTimeout(element._freeboxCopyFeedbackTimer);
+		element.classList.add("copied");
+		element.title = this._t("copied");
+		element.setAttribute("aria-label", this._t("copied"));
+		if (valueElement) valueElement.textContent = "✓";
+		element._freeboxCopyFeedbackTimer = setTimeout(() => {
+			element.classList.remove("copied");
+			if (valueElement) valueElement.textContent = previousText;
+			element.title = previousTitle;
+			element.setAttribute("aria-label", previousTitle);
+		}, 1200);
+	}
+
 	_bindInteractiveElements(root = this.shadowRoot) {
 		root.querySelectorAll("[data-action]").forEach((element) => element.addEventListener("click", (event) => { event.stopPropagation(); this._handleClick(event); }));
 		root.querySelectorAll("[data-more-info]").forEach((element) => element.addEventListener("click", () => {
 			const entityId = element.dataset.moreInfo;
 			if (this._isValidEntityId(entityId)) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+		}));
+		root.querySelectorAll("[data-copy-value]").forEach((element) => element.addEventListener("click", (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			this._copyToClipboard(element.dataset.copyValue, element);
 		}));
 	}
 
@@ -1405,13 +1452,10 @@ class FreeboxCard extends HTMLElement {
 		if (!this.shadowRoot || !this._config) {
 			return;
 		}
-
 		this.shadowRoot.querySelectorAll("details[data-tracker-list]").forEach((element) => {
 			const key = `tracker_${element.dataset.trackerList}_open`;
 			this._collapsedSections = { ...this._collapsedSections, [key]: element.open };
 		});
-
-
 		this._sharedHistoryWindow = null;
 		this._sharedHistoryTicks = null;
 		const e = this._hass ? this._resolveEntities() : {};
@@ -1462,8 +1506,6 @@ class FreeboxCard extends HTMLElement {
 				${selectedDeviceId && !entities.length ? `<div class="empty"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${escapeHtml(this._t("no_entities"))}</div>` : ""}
 				${singleLayout && this._config.show_card_background !== false ? sectionNavigation : ""}<div class="content${singleLayout ? " single-section-content" : ""}">${singleLayout && this._config.show_card_background === false && sectionNavigation ? `<div class="single-section-panel-shell">${sectionNavigation}<div class="single-section-panel-content">${sectionContent}</div></div>` : sectionContent}</div>
 			</ha-card>`;
-
-
 		this._bindInteractiveElements();
 		this.shadowRoot.querySelectorAll("details[data-debug-group]").forEach((element) => {
 			element.addEventListener("toggle", () => {
@@ -1843,11 +1885,13 @@ class FreeboxCard extends HTMLElement {
 		}
 		return true;
 	}
+
 	_refreshInternetSectionInPlace() {
 		const section = this.shadowRoot.querySelector('section.panel[data-section-key="internet"]');
 		if (!this._syncInternetHistoryContent(section) || section.hidden) return;
 		this._activateSectionVisuals("internet");
 	}
+
 	_refreshInternetSection() {
 		const body = this.shadowRoot.querySelector('section.panel[data-section-key="internet"] > .section-collapse-body');
 		if (!this._syncInternetHistoryContent(body)) return;
@@ -2345,17 +2389,17 @@ class FreeboxCard extends HTMLElement {
 		const rebootAvailable = isEntityAvailable(this._hass, e.reboot);
 		const wanOnline = isWanOnline(this._hass, e.wanStatus);
 		const details = [
-			[wanOnline ? "mdi:check-circle" : "mdi:alert-circle", "internet_status", e.wanStatus ? (wanOnline ? this._t("connected") : this._t("offline")) : undefined, wanOnline ? "success" : "danger"],
-			["mdi:router-wireless", "freebox_model", this._getFreeboxModel()],
-			["mdi:memory", "hardware_version", this._getSelectedDeviceInfo().hw_version],
-			["mdi:chip", "firmware_version", info.firmware_version],
-			["mdi:barcode", "serial", info.serial],
-			["mdi:wan", "connection_type", info.connection_type],
-			["mdi:source-branch", "source_type", info.source_type],
-			["mdi:identifier", "mac", info.mac],
-			["mdi:ip-network-outline", "ipv4", info.ipv4],
-			["mdi:ip-network", "ipv6", info.ipv6],
-			["mdi:clock-outline", "uptime", e.uptime ? this._formatUptime(this._hass.states[e.uptime]?.state) : (info.uptime !== undefined ? this._formatUptime(info.uptime) : undefined)],
+			[wanOnline ? "mdi:check-circle" : "mdi:alert-circle", "internet_status", e.wanStatus ? (wanOnline ? this._t("connected") : this._t("offline")) : undefined, wanOnline ? "success" : "danger", false],
+			["mdi:router-wireless", "freebox_model", this._getFreeboxModel(), "", true],
+			["mdi:memory", "hardware_version", this._getSelectedDeviceInfo().hw_version, "", true],
+			["mdi:chip", "firmware_version", info.firmware_version, "", true],
+			["mdi:barcode", "serial", info.serial, "", true],
+			["mdi:wan", "connection_type", info.connection_type, "", true],
+			["mdi:source-branch", "source_type", info.source_type, "", true],
+			["mdi:identifier", "mac", info.mac, "", true],
+			["mdi:ip-network-outline", "ipv4", info.ipv4, "", true],
+			["mdi:ip-network", "ipv6", info.ipv6, "", true],
+			["mdi:clock-outline", "uptime", e.uptime ? this._formatUptime(this._hass.states[e.uptime]?.state) : (info.uptime !== undefined ? this._formatUptime(info.uptime) : undefined), "", true],
 		].filter(([, , value]) => value !== undefined && value !== null && value !== "");
 
 		if (!details.length)
@@ -2368,7 +2412,7 @@ class FreeboxCard extends HTMLElement {
 		</span>`;
 		return `<section class="panel detail-panel system-info-panel" data-section-key="system">
 			<div class="section-title system-title"><span><ha-icon icon="mdi:server"></ha-icon>${escapeHtml(this._t("system"))}</span>${systemActions}</div>
-			${details.map(([icon, key, value, tone]) => this._detail(icon, this._t(key), String(value), tone)).join("")}
+			${details.map(([icon, key, value, tone, copyable]) => this._detail(icon, this._t(key), String(value), tone, copyable)).join("")}
 		</section>`;
 	}
 
@@ -2485,10 +2529,13 @@ class FreeboxCard extends HTMLElement {
 		</section>`;
 	}
 
-	_detail(icon, label, value, tone = "") {
+	_detail(icon, label, value, tone = "", copyable = false) {
 		const toneClass = tone === true ? "danger" : tone;
 		const iconClass = toneClass === "danger" ? "danger" : "";
-		return `<div class="detail ${escapeHtml(toneClass)}"><ha-icon icon="${escapeHtml(this._safeIcon(icon))}" class="${escapeHtml(iconClass)}"></ha-icon><span>${escapeHtml(label)}</span><strong class="${escapeHtml(toneClass)}">${this._escape(value)}</strong></div>`;
+		const renderedValue = copyable
+			? `<button type="button" class="detail-copy-value ${escapeHtml(toneClass)}" data-copy-value="${this._escape(value)}" title="${escapeHtml(this._t("copy_value"))}" aria-label="${escapeHtml(this._t("copy_value"))}"><span>${this._escape(value)}</span></button>`
+			: `<strong class="${escapeHtml(toneClass)}">${this._escape(value)}</strong>`;
+		return `<div class="detail ${escapeHtml(toneClass)}"><ha-icon icon="${escapeHtml(this._safeIcon(icon))}" class="${escapeHtml(iconClass)}"></ha-icon><span>${escapeHtml(label)}</span>${renderedValue}</div>`;
 	}
 
 	_getDebugScope() {
@@ -2940,8 +2987,12 @@ class FreeboxCard extends HTMLElement {
 			.detail ha-icon.danger { color:var(--error-color); }
 			.detail strong.success { color:#43a047; }
 			.detail strong.danger { color:#e53935; }
-			.detail span { color:var(--secondary-text-color); font-size:13px; }
+			.detail > span { color:var(--secondary-text-color); font-size:13px; }
 			.detail strong { font-size:13px; }
+			.detail-copy-value { display:flex; align-items:center; justify-content:flex-end; gap:5px; min-width:0; margin:-5px -6px -5px 0; padding:5px 6px; border:0; border-radius:7px; color:var(--primary-text-color); background:transparent; font:inherit; font-size:13px; font-weight:700; text-align:right; }
+			.detail-copy-value span { min-width:0; overflow:hidden; color:inherit; font-size:inherit; text-overflow:ellipsis; white-space:nowrap; }
+			.detail-copy-value:hover { background:rgba(128,128,128,.10); }
+			.detail-copy-value.copied { color:#43a047; }
 			.telephony-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:stretch; }
 			.telephony-row.no-reset { grid-template-columns:minmax(0,1fr); }
 			.call-metric { display:grid; grid-template-columns:32px minmax(0,1fr); align-items:center; gap:7px; min-width:0; padding:9px; border:1px solid var(--divider-color); border-radius:12px; color:var(--primary-text-color); background:var(--card-background-color); font:inherit; text-align:left; }
