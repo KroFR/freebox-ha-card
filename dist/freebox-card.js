@@ -460,6 +460,7 @@ class FreeboxCard extends HTMLElement {
 		this._sharedHistoryWindow = null;
 		this._visibleHistoryWindow = null;
 		this._historyPanState = null;
+		this._upnpMatch = null;
 	}
 
 	setConfig(config) {
@@ -864,6 +865,7 @@ class FreeboxCard extends HTMLElement {
 		this._discoveryRegistrySource = null;
 		this._discoveryDeviceId = "";
 		this._discoveryResult = null;
+		this._upnpMatch = null;
 		this._bandwidthHistory = { key: "", loadedAt: 0, loading: false, series: {} };
 		this._networkQualityHistory = { key: "", loadedAt: 0, loading: false, series: {} };
 		this._hardwareHistory = { key: "", loadedAt: 0, loading: false, series: {} };
@@ -883,20 +885,22 @@ class FreeboxCard extends HTMLElement {
 	_getMatchingUpnpDeviceId() {
 		const selectedDeviceId = this._getSelectedDeviceId();
 		if (!selectedDeviceId) return "";
+		if (this._upnpMatch?.selectedDeviceId === selectedDeviceId) return this._upnpMatch.deviceId;
 		const devices = this._getDeviceRegistry();
 		const selectedDevice = devices.find((device) => device.id === selectedDeviceId);
-		if (!selectedDevice) return "";
-		const selectedIds = new Set((selectedDevice.identifiers || [])
-			.map((identifier) => this._normalizeHardwareIdentifier(identifier?.[1]))
-			.filter((value) => value.length >= 12));
-		if (!selectedIds.size) return "";
-		const candidates = devices.filter((device) => device.id !== selectedDeviceId).filter((device) => {
-			const identifiers = device.identifiers || [];
-			const isUpnp = identifiers.some((identifier) => String(identifier?.[0] || "").toLowerCase().startsWith("upnp"));
-			if (!isUpnp) return false;
-			return identifiers.some((identifier) => selectedIds.has(this._normalizeHardwareIdentifier(identifier?.[1])));
-		});
-		return candidates.sort((a, b) => String(a.id).localeCompare(String(b.id)))[0]?.id || "";
+		if (!selectedDevice) { this._upnpMatch = { selectedDeviceId, deviceId: "" }; return ""; }
+		const selectedIds = new Set((selectedDevice.identifiers || []).map((identifier) => this._normalizeHardwareIdentifier(identifier?.[1])).filter((value) => value.length >= 12));
+		let deviceId = "";
+		if (selectedIds.size) {
+			const candidates = devices.filter((device) => device.id !== selectedDeviceId).filter((device) => {
+				const identifiers = device.identifiers || [];
+				const isUpnp = identifiers.some((identifier) => String(identifier?.[0] || "").toLowerCase().startsWith("upnp"));
+				return isUpnp && identifiers.some((identifier) => selectedIds.has(this._normalizeHardwareIdentifier(identifier?.[1])));
+			});
+			deviceId = candidates.sort((a, b) => String(a.id).localeCompare(String(b.id)))[0]?.id || "";
+		}
+		this._upnpMatch = { selectedDeviceId, deviceId };
+		return deviceId;
 	}
 
 	_getMatchedUpnpUptimeEntity() {
@@ -955,6 +959,7 @@ class FreeboxCard extends HTMLElement {
 			this._entityRegistry = Array.isArray(entities) ? entities : [];
 			this._discoveryRegistrySource = null;
 			this._discoveryResult = null;
+			this._upnpMatch = null;
 			this._registryLoaded = true;
 		} catch (error) {
 			console.warn("[freebox-card] Unable to load Home Assistant registries", error);
@@ -1052,7 +1057,6 @@ class FreeboxCard extends HTMLElement {
 			if (domain === "sensor" && unit === "rpm") result.hardwareFans.push(entry.entity_id);
 
 			if (domain === "sensor" && deviceClass === "duration" && unit === "s") assign("uptime", entry);
-			if ((domain === "sensor" || domain === "binary_sensor") && deviceClass === "connectivity") assign("wanStatus", entry);
 			if (domain === "sensor" && state.attributes?.state_class === "measurement" && unit === "calls") assign("missedCalls", entry);
 			if (domain === "switch" && /wifi|wi-fi/.test(translationKey || text)) assign("wifi", entry);
 			if (domain === "button" && /reboot|restart|redemarrer|redémarrer/.test(translationKey || text)) assign("reboot", entry);
@@ -1219,7 +1223,7 @@ class FreeboxCard extends HTMLElement {
 			download: discovered.download || this._find("sensor", ["download", "telechargement", "vitesse_de_telechargement"]),
 			upload: discovered.upload || this._find("sensor", ["upload", "envoi", "vitesse_d_envoi"]),
 			latency: this._config?.latency_entity && this._hass.states[this._config.latency_entity] ? this._config.latency_entity : undefined,
-			packetLoss: this._config?.packet_loss_entity && this._hass.states[this._config.packet_loss_entity] ? this._config.packet_loss_entity : undefined,
+			packetLoss: this._config?.layout !== "compact" && this._config?.packet_loss_entity && this._hass.states[this._config.packet_loss_entity] ? this._config.packet_loss_entity : undefined,
 			uptime: discovered.uptime || fallbackUptime,
 			hardwareTemperatures: discovered.hardwareTemperatures.length ? discovered.hardwareTemperatures : mainEntityIds.filter((id) => this._hass.states[id]?.attributes?.device_class === "temperature"),
 			hardwareFans: discovered.hardwareFans.length ? discovered.hardwareFans : mainEntityIds.filter((id) => String(this._hass.states[id]?.attributes?.unit_of_measurement || "").toLowerCase() === "rpm"),
@@ -1229,7 +1233,7 @@ class FreeboxCard extends HTMLElement {
 			missedCallsReset: discovered.missedCallsReset || this._findMissedCallsReset(),
 			wifi: discovered.wifi || this._find("switch", ["wifi", "wi-fi"]),
 			reboot: discovered.reboot || this._find("button", ["reboot", "restart", "redemarrer"]),
-			wanStatus: discovered.wanStatus || this._findWanStatus(),
+			wanStatus: this._findWanStatus(),
 		};
 	}
 
@@ -2521,7 +2525,7 @@ class FreeboxCard extends HTMLElement {
 	_getDebugPolicy(key, context = {}) {
 		const normalizedKey = String(key || "").toLowerCase();
 		if (/token|password|secret|api_key|access_key|private_key|credential|authorization|cookie/.test(normalizedKey)) return "redact";
-		if (/mac|ip(v4|v6)?|address|serial|ssid|bssid|hostname|host|configuration_url|url|uuid|udn|identifier|unique_id|connections/.test(normalizedKey)) return "redact";
+		if (/mac|ip(v4|v6)?|address|serial|ssid|bssid|uuid|udn|identifier|unique_id|connections/.test(normalizedKey) || /(^|_)host(name)?$/.test(normalizedKey) || /(^|_)(configuration_)?url$/.test(normalizedKey)) return "redact";
 		if (/config_entry_id|config_entries|config_entries_subentries|primary_config_entry/.test(normalizedKey)) return "pseudonymize-config";
 		if (/area_id/.test(normalizedKey)) return "pseudonymize-area";
 		if (/(^|_)device_id$|^id$|via_device_id/.test(normalizedKey)) return "pseudonymize-device";
@@ -2537,7 +2541,7 @@ class FreeboxCard extends HTMLElement {
 		if (policy === "redact") return "[REDACTED]";
 		if (policy === "pseudonymize-config") {
 			if (Array.isArray(value)) return value.map((item) => this._debugAlias(item, "config-entry"));
-			if (typeof value === "object") return Object.fromEntries(Object.entries(value).map(([configEntryId, subentries]) => [this._debugAlias(configEntryId, "config-entry"), Array.isArray(subentries) ? subentries : []]));
+			if (typeof value === "object") return Object.fromEntries(Object.entries(value).map(([configEntryId, subentries]) => [this._debugAlias(configEntryId, "config-entry"), Array.isArray(subentries) ? subentries.map((subentryId) => subentryId === null ? null : this._debugAlias(subentryId, "subentry")) : []]));
 			return this._debugAlias(value, "config-entry");
 		}
 		if (policy === "pseudonymize-area") return this._debugAlias(value, "area");
@@ -2565,7 +2569,7 @@ class FreeboxCard extends HTMLElement {
 		const state = this._hass.states[entity.entity_id];
 		const personalName = this._isPersonalDebugEntity(entity);
 		const descriptor = [entity.entity_id, entity.translation_key, entity.name, entity.original_name, state?.attributes?.friendly_name, state?.attributes?.device_class].filter(Boolean).join(" ").toLowerCase();
-		const sensitiveState = /mac|ip(v4|v6)?|address|serial|ssid|bssid|hostname|host|token|password|secret|identifier|unique|uuid/.test(descriptor);
+		const sensitiveState = /mac|ip(v4|v6)?|address|serial|ssid|bssid|token|password|secret|identifier|unique|uuid/.test(descriptor) || /(^|[._\s-])host(name)?([._\s-]|$)/.test(descriptor) || /(^|[._\s-])(configuration_)?url([._\s-]|$)/.test(descriptor);
 		return {
 			entity_id: this._sanitizeDebugValue("entity_id", entity.entity_id),
 			scope: entity.debugScope,
@@ -3115,6 +3119,7 @@ class FreeboxCardEditor extends HTMLElement {
 		resolver._discoveryRegistrySource = null;
 		resolver._discoveryDeviceId = "";
 		resolver._discoveryResult = null;
+		resolver._upnpMatch = null;
 		const entities = resolver._resolveEntities();
 		const available = (id) => isEntityAvailable(this._hass, id);
 		return {
