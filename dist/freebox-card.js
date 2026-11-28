@@ -528,26 +528,19 @@ class FreeboxCard extends HTMLElement {
 
 	_getRenderSignature(hass = this._hass) {
 		if (!hass || !this._config) return "";
+		const resolved = this._resolveEntities();
 		const entityIds = new Set();
-		for (const id of this._getDeviceEntities()) entityIds.add(id);
-		for (const entity of this._getIntegrationEntities()) if (entity?.entity_id) entityIds.add(entity.entity_id);
-		const matchedUpnpUptime = this._getMatchedUpnpUptimeEntity();
-		if (matchedUpnpUptime) entityIds.add(matchedUpnpUptime);
-		if (this._config.latency_entity) entityIds.add(this._config.latency_entity);
-		if (this._config.layout !== "compact" && this._config.packet_loss_entity) entityIds.add(this._config.packet_loss_entity);
+		const add = (value) => { if (Array.isArray(value)) value.forEach(add); else if (this._isValidEntityId(value)) entityIds.add(value); };
+		for (const [key, value] of Object.entries(resolved)) {
+			if (this._config.layout === "compact" && key === "packetLoss") continue;
+			add(value);
+		}
+		if (this._config.show_devices !== false) this._getScopedNetworkTrackers().forEach((entity) => add(entity.entity_id));
 		const states = [...entityIds].sort().map((entityId) => {
 			const state = hass.states?.[entityId];
-			if (!state) return [entityId, null];
-			return [entityId, state.state, state.last_changed, state.last_updated, state.attributes?.unit_of_measurement || ""];
+			return state ? [entityId, state.state, state.last_changed, state.last_updated, state.attributes?.unit_of_measurement || ""] : [entityId, null];
 		});
-		return JSON.stringify({
-			deviceId: this._getSelectedDeviceId(),
-			language: resolveLanguage(hass, this._config.language || "auto"),
-			timeFormat: hass.locale?.time_format || "",
-			dateFormat: hass.locale?.date_format || "",
-			darkMode: Boolean(hass.themes?.darkMode),
-			states,
-		});
+		return JSON.stringify({ deviceId: this._getSelectedDeviceId(), language: resolveLanguage(hass, this._config.language || "auto"), timeFormat: hass.locale?.time_format || "", dateFormat: hass.locale?.date_format || "", darkMode: Boolean(hass.themes?.darkMode), states });
 	}
 
 	disconnectedCallback() {
@@ -1016,9 +1009,8 @@ class FreeboxCard extends HTMLElement {
 			merged.set(entity.entity_id, { ...(merged.get(entity.entity_id) || {}), ...entity });
 		};
 
-		const scoped = integrationDeviceIds.size > 0;
-		if (this._getSelectedDeviceId() && !scoped) return [];
-		const belongs = (entity) => scoped ? integrationDeviceIds.has(entity.device_id) : entity.platform === "freebox";
+		if (!integrationDeviceIds.size) return [];
+		const belongs = (entity) => integrationDeviceIds.has(entity.device_id);
 
 		for (const entity of this._entityRegistry)
 			if (belongs(entity))
@@ -1028,12 +1020,6 @@ class FreeboxCard extends HTMLElement {
 			if (belongs(entity))
 				addEntity(entity);
 
-		if (!scoped) for (const [entityId, state] of Object.entries(this._hass.states || {})) {
-			const objectId = entityId.split(".", 2)[1] || "";
-			const friendlyName = state.attributes?.friendly_name || "";
-			if (objectId.startsWith("freebox_") || /(^|\s)freebox(\s|$)/i.test(friendlyName))
-				addEntity({ entity_id: entityId, platform: "freebox", device_id: this._hass.entities?.[entityId]?.device_id || null });
-		}
 
 		return [...merged.values()].sort((a, b) => a.entity_id.localeCompare(b.entity_id));
 	}
@@ -1590,6 +1576,21 @@ class FreeboxCard extends HTMLElement {
 		return rect.left - chart.getBoundingClientRect().left + ratio * rect.width;
 	}
 
+	_getHistoryHoverSelection(chart, overlay, tolerance, clientX, series) {
+		const start = Number(chart?.dataset.historyStart), end = Number(chart?.dataset.historyEnd), rect = overlay?.getBoundingClientRect();
+		if (!rect?.width || !Number.isFinite(start) || !Number.isFinite(end)) return null;
+		const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)), timestamp = start + ratio * (end - start);
+		const points = Object.fromEntries(Object.entries(series).map(([key, values]) => [key, this._nearestHistoryPoint(values, timestamp, tolerance)]));
+		const reference = Object.values(points).filter(Boolean).sort((a, b) => Math.abs(a.timestamp - timestamp) - Math.abs(b.timestamp - timestamp))[0] || null;
+		return { rect, points, reference };
+	}
+
+	_placeHistoryTooltip(chart, tooltip, x, rightInset = 0) {
+		const width = chart.getBoundingClientRect().width, gap = 14, maxLeft = Math.max(0, width - tooltip.offsetWidth - rightInset);
+		tooltip.style.left = `${width - rightInset - x >= tooltip.offsetWidth + gap ? Math.min(x + gap, maxLeft) : Math.max(0, x - tooltip.offsetWidth - gap)}px`;
+		tooltip.style.top = "6px";
+	}
+
 	_initializeBandwidthHistoryTooltip() {
 		const chart = this.shadowRoot?.querySelector(".history-chart[data-history-start]");
 		const overlay = chart?.querySelector(".history-hover-overlay");
@@ -1609,13 +1610,9 @@ class FreeboxCard extends HTMLElement {
 		const formatPopupDateTime = (timestamp) => this._formatGraphDateTime(new Date(timestamp));
 		const hide = () => { tooltip.hidden = true; cursor.hidden = true; if (downloadDot) downloadDot.hidden = true; if (uploadDot) uploadDot.hidden = true; };
 		overlay.addEventListener("pointermove", (event) => {
-			const rect = overlay.getBoundingClientRect();
-			if (!rect.width || !Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(maximum)) return;
-			const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-			const timestamp = start + ratio * (end - start);
-			const d = this._nearestHistoryPoint(download, timestamp, tolerance);
-			const u = this._nearestHistoryPoint(upload, timestamp, tolerance);
-			const reference = [d, u].filter(Boolean).sort((a, b) => Math.abs(a.timestamp - timestamp) - Math.abs(b.timestamp - timestamp))[0];
+			const selection = this._getHistoryHoverSelection(chart, overlay, tolerance, event.clientX, { download, upload });
+			if (!selection || !Number.isFinite(maximum)) return;
+			const { rect, points: { download: d, upload: u }, reference } = selection;
 			if (!reference) return hide();
 			const xRatio = (reference.timestamp - start) / Math.max(end - start, 1);
 			const x = rect.left - chart.getBoundingClientRect().left + xRatio * rect.width;
@@ -1624,15 +1621,7 @@ class FreeboxCard extends HTMLElement {
 			placeDot(downloadDot, d); placeDot(uploadDot, u);
 			tooltip.innerHTML = `<strong>${this._escape(formatPopupDateTime(reference.timestamp))}</strong>${d ? `<span><i class="download"></i>${escapeHtml(this._t("download"))}: <b>${number.format(d.value)} Mbit/s</b></span>` : ""}${u ? `<span><i class="upload"></i>${escapeHtml(this._t("upload"))}: <b>${number.format(u.value)} Mbit/s</b></span>` : ""}`;
 			tooltip.hidden = false;
-			const chartRect = chart.getBoundingClientRect();
-			const gap = 14;
-			const plotLeft = 0;
-			const maxLeft = Math.max(plotLeft, chartRect.width - tooltip.offsetWidth - 4);
-			const roomRight = chartRect.width - x;
-			const tooltipLeft = roomRight >= tooltip.offsetWidth + gap
-				? Math.min(x + gap, maxLeft)
-				: Math.max(plotLeft, x - tooltip.offsetWidth - gap);
-			tooltip.style.left = `${tooltipLeft}px`; tooltip.style.top = "6px";
+			this._placeHistoryTooltip(chart, tooltip, x, 4);
 		});
 		overlay.addEventListener("pointerleave", hide);
 	}
@@ -1660,12 +1649,9 @@ class FreeboxCard extends HTMLElement {
 		const formatPopupDateTime=(timestamp)=>this._formatGraphDateTime(new Date(timestamp));
 		const hide=()=>{ tooltip.hidden=true; cursor.hidden=true; if(latencyDot)latencyDot.hidden=true; if(lossDot)lossDot.hidden=true; };
 		overlay.addEventListener("pointermove",(event)=>{
-			const rect=overlay.getBoundingClientRect();
-			if(!rect.width)return;
-			const ratio=Math.min(1,Math.max(0,(event.clientX-rect.left)/rect.width));
-			const timestamp=start+ratio*(end-start);
-			const latency=this._nearestHistoryPoint(latencySeries,timestamp,tolerance), loss=this._nearestHistoryPoint(lossSeries,timestamp,tolerance);
-			const reference=[latency,loss].filter(Boolean).sort((a,b)=>Math.abs(a.timestamp-timestamp)-Math.abs(b.timestamp-timestamp))[0];
+			const selection=this._getHistoryHoverSelection(chart,overlay,tolerance,event.clientX,{latency:latencySeries,loss:lossSeries});
+			if(!selection)return;
+			const {rect,points:{latency,loss},reference}=selection;
 			if(!reference)return hide();
 			const xRatio=(reference.timestamp-start)/Math.max(end-start,1);
 			const x=rect.left-chart.getBoundingClientRect().left+xRatio*rect.width;
@@ -1674,11 +1660,7 @@ class FreeboxCard extends HTMLElement {
 			placeDot(latencyDot,latency,latencyMaximum); placeDot(lossDot,loss,lossMaximum);
 			tooltip.innerHTML=`<strong>${this._escape(formatPopupDateTime(reference.timestamp))}</strong>${latency?`<span><i class="latency"></i>${escapeHtml(this._t("latency"))}: <b>${number.format(latency.value)} ms</b></span>`:""}${loss?`<span><i class="loss"></i>${escapeHtml(this._t("packet_loss"))}: <b>${number.format(loss.value)} %</b></span>`:""}`;
 			tooltip.hidden=false;
-			const chartRect=chart.getBoundingClientRect(), gap=14, plotLeft=0, plotRight=35;
-			const maxLeft=Math.max(plotLeft,chartRect.width-tooltip.offsetWidth-plotRight);
-			const roomRight=chartRect.width-plotRight-x;
-			const tooltipLeft=roomRight>=tooltip.offsetWidth+gap?Math.min(x+gap,maxLeft):Math.max(plotLeft,x-tooltip.offsetWidth-gap);
-			tooltip.style.left=`${tooltipLeft}px`; tooltip.style.top="6px";
+			this._placeHistoryTooltip(chart,tooltip,x,35);
 		});
 		overlay.addEventListener("pointerleave",hide);
 	}
@@ -2531,24 +2513,72 @@ class FreeboxCard extends HTMLElement {
 		};
 	}
 
-	_debugDeviceData(device) {
-		if (!device) return null;
-		return Object.fromEntries(Object.entries(device).filter(([, value]) => value !== undefined && value !== null && value !== ""));
+	_debugAlias(value, prefix = "id") {
+		const source = String(value ?? "");
+		let hash = 2166136261;
+		for (const character of source) { hash ^= character.codePointAt(0); hash = Math.imul(hash, 16777619); }
+		return source ? `[${prefix}-${(hash >>> 0).toString(16).padStart(8, "0")}]` : null;
 	}
 
+	_getDebugPolicy(key, context = {}) {
+		const normalizedKey = String(key || "").toLowerCase();
+		if (/token|password|secret|api_key|access_key|private_key|credential|authorization|cookie/.test(normalizedKey)) return "redact";
+		if (/mac|ip(v4|v6)?|address|serial|ssid|bssid|hostname|host|configuration_url|url|uuid|udn|identifier|unique_id|connections/.test(normalizedKey)) return "redact";
+		if (/config_entry_id|config_entries|config_entries_subentries|primary_config_entry/.test(normalizedKey)) return "pseudonymize-config";
+		if (/area_id/.test(normalizedKey)) return "pseudonymize-area";
+		if (/(^|_)device_id$|^id$|via_device_id/.test(normalizedKey)) return "pseudonymize-device";
+		if (/entity_id/.test(normalizedKey)) return "pseudonymize-entity";
+		if (/name_by_user/.test(normalizedKey)) return "pseudonymize-name";
+		if (/friendly_name|^name$/.test(normalizedKey) && context.personalName === true) return "pseudonymize-name";
+		return "keep";
+	}
+
+	_sanitizeDebugValue(key, value, context = {}) {
+		if (value === undefined || value === null) return value;
+		const policy = this._getDebugPolicy(key, context);
+		if (policy === "redact") return "[REDACTED]";
+		if (policy === "pseudonymize-config") {
+			if (Array.isArray(value)) return value.map((item) => this._debugAlias(item, "config-entry"));
+			if (typeof value === "object") return Object.fromEntries(Object.entries(value).map(([configEntryId, subentries]) => [this._debugAlias(configEntryId, "config-entry"), Array.isArray(subentries) ? subentries : []]));
+			return this._debugAlias(value, "config-entry");
+		}
+		if (policy === "pseudonymize-area") return this._debugAlias(value, "area");
+		if (policy === "pseudonymize-device") return this._debugAlias(value, "device");
+		if (policy === "pseudonymize-entity") {
+			const domain = String(value).includes(".") ? String(value).split(".", 1)[0] : "entity";
+			return `${domain}.${this._debugAlias(value, "entity").slice(1, -1)}`;
+		}
+		if (policy === "pseudonymize-name") return this._debugAlias(value, "name");
+		if (Array.isArray(value)) return value.map((item) => this._sanitizeDebugValue(key, item, context));
+		if (typeof value === "object") return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [childKey, this._sanitizeDebugValue(childKey, childValue, context)]));
+		return value;
+	}
+
+	_isPersonalDebugEntity(entity) {
+		return entity?.debugScope === "Tracker" || entity?.entity_id?.startsWith("device_tracker.");
+	}
+	_debugDeviceData(device, context = {}) {
+		if (!device) return null;
+		return Object.fromEntries(Object.entries(device)
+			.filter(([, value]) => value !== undefined && value !== null && value !== "")
+			.map(([key, value]) => [key, this._sanitizeDebugValue(key, value, context)]));
+	}
 	_debugEntityData(entity) {
 		const state = this._hass.states[entity.entity_id];
+		const personalName = this._isPersonalDebugEntity(entity);
+		const descriptor = [entity.entity_id, entity.translation_key, entity.name, entity.original_name, state?.attributes?.friendly_name, state?.attributes?.device_class].filter(Boolean).join(" ").toLowerCase();
+		const sensitiveState = /mac|ip(v4|v6)?|address|serial|ssid|bssid|hostname|host|token|password|secret|identifier|unique|uuid/.test(descriptor);
 		return {
-			entity_id: entity.entity_id,
+			entity_id: this._sanitizeDebugValue("entity_id", entity.entity_id),
 			scope: entity.debugScope,
-			device_id: entity.device_id || null,
+			device_id: this._sanitizeDebugValue("device_id", entity.device_id || null),
 			platform: entity.platform || null,
-			config_entry_id: entity.config_entry_id || null,
+			config_entry_id: this._sanitizeDebugValue("config_entry_id", entity.config_entry_id || null),
 			disabled_by: entity.disabled_by || null,
-			state: state?.state ?? null,
+			state: sensitiveState ? "[REDACTED]" : state?.state ?? null,
 			last_changed: state?.last_changed ?? null,
 			last_updated: state?.last_updated ?? null,
-			attributes: state?.attributes || {},
+			attributes: this._sanitizeDebugValue("attributes", state?.attributes || {}, { personalName }),
 		};
 	}
 
@@ -2569,8 +2599,9 @@ class FreeboxCard extends HTMLElement {
 
 	_debugDeviceWithEntities(device, entities, relation, match = null) {
 		if (!device) return "";
-		const deviceRows = Object.entries(this._debugDeviceData(device) || {}).filter(([key]) => !["id", "name", "name_by_user"].includes(key)).sort(([a], [b]) => a.localeCompare(b));
-		return `<div class="debug-device-group"><div class="debug-device-group-header"><span><small>${this._escape(relation)}</small><strong>${this._escape(device.name_by_user || device.name || device.id)}</strong></span><code>${this._escape(device.id)}</code></div>${match ? `<div class="debug-match"><code>match</code><span>${this._escape(match)}</span></div>` : ""}<details class="debug-device-metadata"><summary>Device registry</summary><div class="debug-attributes">${deviceRows.map(([key, value]) => `<div class="debug-attribute"><code>${this._escape(key)}</code><span>${this._escape(typeof value === "object" ? JSON.stringify(value) : value)}</span></div>`).join("")}</div></details><div class="debug-device-entities">${entities.map((entity) => this._debugEntityBlock(entity)).join("")}</div></div>`;
+		const safeDevice = this._debugDeviceData(device, { personalName: relation === "Tracker" }) || {};
+		const deviceRows = Object.entries(safeDevice).filter(([key]) => !["id", "name", "name_by_user"].includes(key)).sort(([a], [b]) => a.localeCompare(b));
+		return `<div class="debug-device-group"><div class="debug-device-group-header"><span><small>${this._escape(relation)}</small><strong>${this._escape(safeDevice.name_by_user || safeDevice.name || safeDevice.id || "[REDACTED]")}</strong></span><code>${this._escape(safeDevice.id || "[REDACTED]")}</code></div>${match ? `<div class="debug-match"><code>match</code><span>${this._escape(match)}</span></div>` : ""}<details class="debug-device-metadata"><summary>Device registry</summary><div class="debug-attributes">${deviceRows.map(([key, value]) => `<div class="debug-attribute"><code>${this._escape(key)}</code><span>${this._escape(typeof value === "object" ? JSON.stringify(value) : value)}</span></div>`).join("")}</div></details><div class="debug-device-entities">${entities.map((entity) => this._debugEntityBlock(entity)).join("")}</div></div>`;
 	}
 
 	_debugGroupedDevices(entities, relation, match = null) {
@@ -2591,12 +2622,12 @@ class FreeboxCard extends HTMLElement {
 				if (!byDevice.has(entity.device_id)) byDevice.set(entity.device_id, { device: entity.debugDevice, entities: [] });
 				byDevice.get(entity.device_id).entities.push(this._debugEntityData(entity));
 			}
-			return [...byDevice.values()].map(({ device, entities: rows }) => ({ relation, match, device: this._debugDeviceData(device), entities: rows }));
+			return [...byDevice.values()].map(({ device, entities: rows }) => ({ relation, match, device: this._debugDeviceData(device, { personalName: relation === "Tracker" }), entities: rows }));
 		};
 		const payload = {
 			card_version: CARD_VERSION,
 			generated_at: new Date().toISOString(),
-			selected_freebox: { device_id: scope.selected?.id || null },
+			selected_freebox: { device_id: this._sanitizeDebugValue("device_id", scope.selected?.id || null) },
 			summary: { direct_entities: scope.groups.direct.length, child_entities: scope.groups.children.length, network_devices: scope.groups.trackers.length, linked_upnp_entities: scope.groups.linked.length },
 		};
 		if (group === "direct") payload.direct_entities = scope.groups.direct.map((entity) => this._debugEntityData(entity));
@@ -2609,7 +2640,8 @@ class FreeboxCard extends HTMLElement {
 	_exportDebugGroup(group) {
 		if (!["direct", "children", "trackers", "linked"].includes(group)) return;
 		const payload = this._buildDebugExport(group);
-		const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+		const safePayload = this._sanitizeDebugValue("export", payload);
+		const blob = new Blob([JSON.stringify(safePayload, null, 2)], { type: "application/json;charset=utf-8" });
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement("a");
 		link.href = url;
@@ -2628,9 +2660,9 @@ class FreeboxCard extends HTMLElement {
 			const open = this._debugGroupsOpen[key] === true;
 			return `<details class="debug-group" data-debug-group="${key}"${open ? " open" : ""}><summary><span><ha-icon icon="${escapeHtml(this._safeIcon(icon))}"></ha-icon>${escapeHtml(title)}<small>${entities.length}</small></span><span class="debug-summary-actions"><button type="button" class="debug-export" data-debug-export="${key}" title="Save as JSON" aria-label="Save ${escapeHtml(title)} as JSON"><ha-icon icon="mdi:content-save-outline"></ha-icon></button><span class="debug-chevron"></span></span></summary><div class="debug-group-content">${content}</div></details>`;
 		};
-		const freeboxName = scope.selected?.name_by_user || scope.selected?.name || "Freebox";
+		const freeboxName = this._sanitizeDebugValue("name", scope.selected?.name_by_user || scope.selected?.name || "Freebox");
 		const freeboxModel = scope.selected?.model || this._getFreeboxModel() || "";
-		const freeboxDeviceId = scope.selected?.id || this._getSelectedDeviceId() || "Unavailable";
+		const freeboxDeviceId = this._sanitizeDebugValue("device_id", scope.selected?.id || this._getSelectedDeviceId()) || "Unavailable";
 		return `<section class="panel debug-panel" data-section-key="debug"><div class="section-title"><ha-icon icon="mdi:bug-outline"></ha-icon>${escapeHtml(this._t("debug"))}</div><div class="debug-scope-summary"><div><small>Freebox</small><strong>${this._escape(freeboxName)}</strong><span>${this._escape(freeboxModel)}</span><code title="${this._escape(freeboxDeviceId)}">${this._escape(freeboxDeviceId)}</code></div><div><small>Entity scope</small><strong>${scope.entities.length}</strong><span>${scope.groups.direct.length} direct · ${scope.groups.children.length} child · ${scope.groups.trackers.length} trackers · ${scope.groups.linked.length} linked</span></div></div><div class="debug-list">${group("direct", "Direct entities", "mdi:link-variant", scope.groups.direct, scope.groups.direct.map((entity) => this._debugEntityBlock(entity)).join(""))}${group("children", "Child devices", "mdi:harddisk", scope.groups.children, this._debugGroupedDevices(scope.groups.children, "Child"))}${group("trackers", "Network devices", "mdi:devices", scope.groups.trackers, this._debugGroupedDevices(scope.groups.trackers, "Tracker"))}${group("linked", "Linked UPnP", "mdi:lan-connect", scope.groups.linked, this._debugGroupedDevices(scope.groups.linked, "Linked UPnP", "normalized_hardware_identifier"))}</div></section>`;
 	}
 
@@ -3357,34 +3389,22 @@ class FreeboxCardEditor extends HTMLElement {
 		});
 	}
 
-	_findDefaultLatencyEntity() {
-		if (!this._hass) return "";
-		return Object.values(this._hass.entities || {})
-			.filter((entity) => entity?.platform === "ping" && !entity.disabled_by && entity.entity_id?.startsWith("sensor."))
-			.filter((entity) => {
-				const state = this._hass.states[entity.entity_id];
-				if (!state) return false;
-				const name = [entity.entity_id, entity.name, entity.original_name, state.attributes?.friendly_name]
-					.filter(Boolean).join(" ").toLowerCase();
-				return /average|moyen/.test(name);
-			})
-			.map((entity) => entity.entity_id)
-			.sort((a, b) => a.localeCompare(b))[0] || "";
+	_findDefaultPingEntity(type) {
+		if (!this._hass || !["latency", "packet_loss"].includes(type)) return "";
+		const units = type === "latency" ? new Set(["ms", "millisecond", "milliseconds"]) : new Set(["%"]);
+		const pattern = type === "latency" ? /average|moyen|latency|latence/ : /packet[_\s-]?loss|perte[_\s-]?de[_\s-]?paquets?/;
+		return Object.values(this._hass.entities || {}).filter((entity) => entity?.platform === "ping" && !entity.disabled_by && entity.entity_id?.startsWith("sensor.")).filter((entity) => {
+			const state = this._hass.states[entity.entity_id];
+			if (!state || ["unknown", "unavailable"].includes(state.state)) return false;
+			const unit = String(state.attributes?.unit_of_measurement || "").trim().toLowerCase();
+			const text = [entity.translation_key, entity.entity_id, entity.name, entity.original_name, state.attributes?.friendly_name].filter(Boolean).join(" ").toLowerCase();
+			return units.has(unit) && pattern.test(text);
+		}).map((entity) => entity.entity_id).sort((a, b) => a.localeCompare(b))[0] || "";
 	}
 
-	_findDefaultPacketLossEntity() {
-		if (!this._hass) return "";
-		return Object.values(this._hass.entities || {})
-			.filter((entity) => entity?.platform === "ping" && !entity.disabled_by && entity.entity_id?.startsWith("sensor."))
-			.filter((entity) => {
-				const state = this._hass.states[entity.entity_id];
-				if (!state) return false;
-				const text = [entity.translation_key, entity.entity_id, entity.name, entity.original_name, state.attributes?.friendly_name].filter(Boolean).join(" ").toLowerCase();
-				return /packet[_\s-]?loss|perte[_\s-]?de[_\s-]?paquets?/.test(text);
-			})
-			.map((entity) => entity.entity_id)
-			.sort((a, b) => a.localeCompare(b))[0] || "";
-	}
+	_findDefaultLatencyEntity() { return this._findDefaultPingEntity("latency"); }
+
+	_findDefaultPacketLossEntity() { return this._findDefaultPingEntity("packet_loss"); }
 
 	_initializeEntityPickers() {
 		this.querySelectorAll("ha-entity-picker[data-config]").forEach((picker) => {
