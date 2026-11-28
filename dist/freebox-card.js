@@ -1163,32 +1163,30 @@ class FreeboxCard extends HTMLElement {
 
 	_findWanStatus() {
 		const selectedDeviceId = this._getSelectedDeviceId();
-		const integrationEntities = this._getIntegrationEntities().filter((entity) => entity.device_id === selectedDeviceId);
-		const registryById = new Map(integrationEntities.map((entity) => [entity.entity_id, entity]));
-		const candidates = integrationEntities
-			.map((entity) => entity.entity_id)
-			.filter((entityId) => this._hass.states[entityId] && (entityId.startsWith("sensor.") || entityId.startsWith("binary_sensor.")))
-			.map((entityId) => {
-				const state = this._hass.states[entityId];
-				const registry = registryById.get(entityId) || {};
-				const text = [
-					entityId,
-					state?.attributes?.friendly_name,
-					state?.attributes?.device_class,
-					registry.name,
-					registry.original_name,
-				].filter(Boolean).join(" ").toLowerCase();
+		if (!selectedDeviceId) return undefined;
+		const linkedUpnpDeviceId = this._getMatchingUpnpDeviceId();
+		const allowedDeviceIds = new Set([selectedDeviceId, linkedUpnpDeviceId].filter(Boolean));
+		const registry = this._entityRegistry.length ? this._entityRegistry : Object.values(this._hass?.entities || {});
+		const candidates = registry
+			.filter((entity) => entity?.entity_id && allowedDeviceIds.has(entity.device_id) && !entity.disabled_by)
+			.filter((entity) => entity.entity_id.startsWith("sensor.") || entity.entity_id.startsWith("binary_sensor."))
+			.map((entity) => {
+				const state = this._hass.states[entity.entity_id];
+				if (!state) return null;
+				const text = [entity.translation_key, entity.entity_id, entity.name, entity.original_name, state.attributes?.friendly_name, state.attributes?.device_class].filter(Boolean).join(" ").toLowerCase();
 				let score = 0;
+				if (entity.device_id === selectedDeviceId) score += 200;
+				else if (entity.device_id === linkedUpnpDeviceId) score += 100;
+				if (state.attributes?.device_class === "connectivity") score += 80;
+				if (entity.entity_id.startsWith("binary_sensor.")) score += 30;
 				if (/wan[_\s-]?status/.test(text)) score += 100;
 				if (/état du réseau étendu|etat du reseau etendu|wide area network/.test(text)) score += 90;
 				if (/\bwan\b/.test(text)) score += 60;
 				if (/connectivity|connection|connexion|connected|online/.test(text)) score += 20;
-				if (state?.attributes?.device_class === "connectivity") score += 30;
-				return { entityId, score };
+				return score > 0 ? { entityId: entity.entity_id, score } : null;
 			})
-			.filter((candidate) => candidate.score > 0)
+			.filter(Boolean)
 			.sort((a, b) => b.score - a.score || a.entityId.localeCompare(b.entityId));
-
 		return candidates[0]?.entityId;
 	}
 
