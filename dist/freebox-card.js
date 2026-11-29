@@ -1180,6 +1180,18 @@ class FreeboxCard extends HTMLElement {
 		return `${days}d ${hours}h`;
 	}
 
+	_formatUptimeStart(value) {
+		if (value === undefined || value === null || value === "") return "—";
+		const startedAt = Date.parse(String(value));
+		if (!Number.isFinite(startedAt) || startedAt > Date.now()) return "—";
+		return this._formatUptime((Date.now() - startedAt) / 1000);
+	}
+
+	_getUptimeDisplay(e, info) {
+		if (e?.uptime) return this._formatUptime(this._hass.states[e.uptime]?.state);
+		return info?.uptime !== undefined ? this._formatUptimeStart(info.uptime) : "";
+	}
+
 	_findWanStatus() {
 		const selectedDeviceId = this._getSelectedDeviceId();
 		if (!selectedDeviceId) return undefined;
@@ -2383,7 +2395,7 @@ class FreeboxCard extends HTMLElement {
 			showBandwidth && e.upload ? this._compactMetric(e.upload, "mdi:arrow-up", this._t("upload"), this._formatSpeed(e.upload), "upload", uploadSeries) : "",
 			showLatency && e.latency ? this._compactMetric(e.latency, "mdi:pulse", this._t("latency"), this._formatEntity(e.latency), "latency", latencySeries) : "",
 		].filter(Boolean);
-		const uptime = e.uptime ? this._formatUptime(this._hass.states[e.uptime]?.state) : (info.uptime !== undefined ? this._formatUptime(info.uptime) : "");
+		const uptime = this._getUptimeDisplay(e, info);
 		const temperatureEntity = (e.hardwareTemperatures || []).find((id) => {
 			const state = this._hass.states[id]?.state;
 			return state && !["unknown", "unavailable"].includes(state);
@@ -2451,7 +2463,7 @@ class FreeboxCard extends HTMLElement {
 			["mdi:identifier", "mac", info.mac, "", true],
 			["mdi:ip-network-outline", "ipv4", info.ipv4, "", true],
 			["mdi:ip-network", "ipv6", info.ipv6, "", true],
-			["mdi:clock-outline", "uptime", e.uptime ? this._formatUptime(this._hass.states[e.uptime]?.state) : (info.uptime !== undefined ? this._formatUptime(info.uptime) : undefined), "", true],
+			["mdi:clock-outline", "uptime", this._getUptimeDisplay(e, info) || undefined, "", true],
 		].filter(([, , value]) => value !== undefined && value !== null && value !== "");
 
 		if (!details.length)
