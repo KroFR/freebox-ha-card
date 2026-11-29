@@ -48,7 +48,7 @@ A responsive Lovelace card for [Home Assistant](https://www.home-assistant.io/) 
 - Hardware monitoring: storage, RAID, fans, and temperatures, with history mini-graphs for fans and temperatures
 - Wi-Fi control, confirmed Freebox reboot, and direct Freebox OS access with an optional IP address
 - Telephony with missed call monitoring and reset
-- Connected, disconnected, and disabled device tracking with detailed lists
+- Connected, disconnected, and disabled device tracking with detailed lists, connection dates, and CSV export
 - Customizable interface with reorderable sections, visibility controls, and optional header and background
 - Three display modes: Standard, Single section, and Compact
 - Responsive visual editor with light/dark themes, English and French support, and diagnostic tools
@@ -118,6 +118,12 @@ The card provides three modes, selectable with `layout` or from the visual edito
 In Compact mode, sparklines use the period defined by `history_hours`. Aggregation adapts to the selected duration to preserve readability. The status summary automatically changes from three to two, then one column based on the card’s actual width.
 
 The visual editor hides settings that have no effect in the selected mode. In Compact mode, the **Header buttons**, **Live metrics**, and **Status information** groups are collapsible. Options unsupported by the selected Freebox remain disabled with an explanatory message.
+
+## 📤 Device CSV export
+
+In the **Devices** section, the save icon exports the connected and disconnected device lists separately as CSV files.
+
+The file uses a semicolon as the delimiter and contains the **device**, **date**, and **time** columns. Dates and times follow the Home Assistant user preferences. For connected devices, the date indicates the start of the current connection. For disconnected devices, it indicates the last reachable time reported by the Freebox.
 
 ## 📶 Wi-Fi and reboot controls
 
@@ -233,6 +239,8 @@ section_order:
 - Confirm that the main tracker is named `device_tracker.freebox` or starts with `device_tracker.freebox_`.
 - Enable the **Debug** section to review integration entities, the selected Freebox `device_attr` values, and device trackers.
 - Use the save icon in **Debug > Configuration** or **Debug > Device trackers** to export diagnostic data.
+- Use the save icon in each **Debug** group to export diagnostic data as JSON.
+- Use the save icon in the **Connected devices** and **Disconnected devices** lists to export device data as CSV.
 
 ## 🔒 Security
 
