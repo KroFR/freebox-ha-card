@@ -48,7 +48,7 @@ Une carte Lovelace responsive pour [Home Assistant](https://www.home-assistant.i
 - Surveillance du matériel : stockage, RAID, ventilateurs et températures, avec mini-graphes d’historique pour les ventilateurs et les températures
 - Contrôle du Wi-Fi, redémarrage avec confirmation et accès direct à Freebox OS, avec adresse IP optionnelle
 - Téléphonie avec suivi et réinitialisation des appels manqués
-- Suivi des appareils connectés, déconnectés et désactivés avec listes détaillées
+- Suivi des appareils connectés, déconnectés et désactivés avec listes détaillées, dates de connexion et export CSV
 - Interface personnalisable : sections réorganisables, visibilité, en-tête et fond configurables
 - Trois modes d’affichage : Standard, Section unique et Compact
 - Configurateur visuel responsive, thèmes clair/sombre, français et anglais, avec outils de diagnostic
@@ -118,6 +118,12 @@ La carte propose trois modes, sélectionnables avec `layout` ou depuis le config
 En mode Compact, les mini-graphiques utilisent la période définie par `history_hours`. L’agrégation s’adapte à la durée sélectionnée pour préserver la lisibilité. Le résumé passe automatiquement de trois à deux, puis une colonne selon la largeur réelle de la carte.
 
 Le configurateur masque les options sans effet dans le mode sélectionné. En mode Compact, les groupes **Boutons du bandeau**, **Mesures en temps réel** et **Informations d’état** sont repliables. Les options non prises en charge par la Freebox restent désactivées avec un message explicatif.
+
+## 📤 Export CSV des appareils
+
+Dans la section **Appareils**, l’icône de sauvegarde permet d’exporter séparément les listes des appareils connectés et déconnectés au format CSV.
+
+Le fichier utilise le point-virgule comme séparateur et contient les colonnes **appareil**, **date** et **heure**. Les dates et heures respectent les préférences de l’utilisateur Home Assistant. Pour les appareils connectés, la date correspond au début de la connexion actuelle. Pour les appareils déconnectés, elle correspond à la dernière disponibilité remontée par la Freebox.
 
 ## 📶 Contrôles Wi-Fi et redémarrage
 
@@ -231,6 +237,8 @@ section_order:
 - Vérifiez que le tracker principal est nommé `device_tracker.freebox` ou commence par `device_tracker.freebox_`.
 - Activez la section **Debug** pour examiner les entités de l’intégration, les attributs `device_attr` de la Freebox sélectionnée et les suivis d’appareils.
 - Utilisez l’icône de sauvegarde dans **Debug > Configuration** ou **Debug > Device trackers** pour exporter les données de diagnostic.
+- Utilisez l’icône de sauvegarde dans les groupes de la section **Debug** pour exporter les données de diagnostic au format JSON.
+- Utilisez l’icône de sauvegarde dans les listes **Appareils connectés** et **Appareils déconnectés** pour exporter les données au format CSV.
 
 ## 🔒 Sécurité
 
