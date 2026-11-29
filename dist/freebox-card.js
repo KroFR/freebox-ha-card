@@ -1191,7 +1191,7 @@ class FreeboxCard extends HTMLElement {
 			.filter((entity) => entity.entity_id.startsWith("sensor.") || entity.entity_id.startsWith("binary_sensor."))
 			.map((entity) => {
 				const state = this._hass.states[entity.entity_id];
-				if (!state) return null;
+				if (!state || String(state.attributes?.device_class || "").toLowerCase() !== "connectivity") return null;
 				const text = [entity.translation_key, entity.entity_id, entity.name, entity.original_name, state.attributes?.friendly_name, state.attributes?.device_class].filter(Boolean).join(" ").toLowerCase();
 				let score = 0;
 				if (entity.device_id === selectedDeviceId) score += 200;
@@ -2773,7 +2773,7 @@ class FreeboxCard extends HTMLElement {
 
 	_styles() {
 		return `
-			:host { display:block; overflow-anchor:none; }
+			:host { display:block; overflow-anchor:none; font-family:inherit; }
 			ha-card { position:relative; overflow-anchor:none; container-type:inline-size; overflow:hidden; padding:20px; color:var(--primary-text-color); background:var(--ha-card-background, var(--card-background-color)); }
 			ha-card.light-theme { background:var(--ha-card-background, var(--card-background-color)); }
 			/* Light theme uses the same visual hierarchy as dark theme. */
@@ -2852,7 +2852,7 @@ class FreeboxCard extends HTMLElement {
 			.compact-metric.download > ha-icon { color:#2196f3; } .compact-metric.upload > ha-icon { color:#4caf50; } .compact-metric.latency > ha-icon { color:#8B5CF6; }
 			.compact-metric > span { position:relative; z-index:1; display:contents; }
 			.compact-metric small { grid-column:2; grid-row:1; align-self:start; overflow:hidden; color:var(--secondary-text-color); font-size:9px; line-height:1.1; text-overflow:ellipsis; white-space:nowrap; }
-			.compact-metric strong { grid-column:2; grid-row:2; align-self:start; margin-top:0; overflow:hidden; color:var(--primary-text-color); font-family:Helvetica,Arial,sans-serif; font-size:14px; font-weight:700; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
+			.compact-metric strong { grid-column:2; grid-row:2; align-self:start; margin-top:0; overflow:hidden; color:var(--primary-text-color); font-family:inherit; font-size:14px; font-weight:700; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
 			.compact-status { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:center; gap:8px 14px; padding:10px 12px; border:1px solid var(--divider-color); border-radius:12px; background:var(--card-background-color); }
 			.compact-status-item { display:flex; align-items:center; min-width:0; width:100%; color:var(--primary-text-color); font-size:11px; white-space:nowrap; }
 			.compact-status-content { display:grid; grid-template-columns:15px minmax(0,1fr) auto; align-items:center; column-gap:5px; width:140px; min-width:min(100%,140px); }
@@ -2934,23 +2934,23 @@ class FreeboxCard extends HTMLElement {
 			.history-max-marker .history-max-label { fill:#fff; font-size:12px; font-weight:400; dominant-baseline:auto; }
 			.history-max-marker.upload .history-max-label { fill:#000; }
 			.history-unit { position:absolute; left:-8px; top:0; z-index:1; display:flex; align-items:center; justify-content:center; width:11px; height:135px; color:var(--primary-text-color); font-size:11px; font-weight:400; line-height:1; letter-spacing:1px; writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; }
-			.history-y { position:relative; height:135px; overflow:visible; color:var(--primary-text-color); font-size:10px; font-weight:400; text-align:right; font-family: Helvetica, Arial, sans-serif; }
+			.history-y { position:relative; height:135px; overflow:visible; color:var(--primary-text-color); font-size:10px; font-weight:400; text-align:right; font-family: inherit; }
 			.history-y span { position:absolute; right:7px; line-height:1; transform:translateY(-50%); white-space:nowrap; }
-			.history-x { position:relative; grid-column:2; height:22px; overflow:visible; color:var(--primary-text-color); font-size:12px; font-weight:400; font-family: Helvetica, Arial, sans-serif; }
+			.history-x { position:relative; grid-column:2; height:22px; overflow:visible; color:var(--primary-text-color); font-size:12px; font-weight:400; font-family: inherit; }
 			.history-x span { position:absolute; top:7px; transform:translateX(-50%); white-space:nowrap; }
 			.history-x span i { position:absolute; left:calc(50% + var(--tick-offset, 0px)); top:-7px; width:1px; height:4px; background:currentColor; opacity:.85; transform:translateX(-50%); }
 			.history-x span[hidden] { display:none; }
 			.history-x-measure { visibility:hidden; left:0 !important; transform:none !important; }
-			@media (max-width:520px) { .history-x { font-size:11px; } .history-chart { grid-template-columns:29px minmax(0,1fr); } .history-hover-overlay { left:29px; } .history-unit { left:-8px; font-size:10px; } .history-y span { right:7px; } .history-max-marker .history-max-label { font-family:Helvetica,Arial,sans-serif; font-size:14px; } .history-max-marker .history-max-label-bg { transform-box:fill-box; transform-origin:center; transform:scale(1.22,1.28); } }
+			@media (max-width:520px) { .history-x { font-size:11px; } .history-chart { grid-template-columns:29px minmax(0,1fr); } .history-hover-overlay { left:29px; } .history-unit { left:-8px; font-size:10px; } .history-y span { right:7px; } .history-max-marker .history-max-label { font-family:inherit; font-size:14px; } .history-max-marker .history-max-label-bg { transform-box:fill-box; transform-origin:center; transform:scale(1.22,1.28); } }
 			.history-empty { display:grid; place-items:center; box-sizing:border-box; min-height:173px; margin-top:14px; color:var(--secondary-text-color); font-size:11px; }
 			.network-quality-history { margin-top:14px; padding-top:12px; border-top:1px solid var(--divider-color); }.history-shared-toolbar + .network-quality-history{margin-top:8px;padding-top:0;border-top:0}
 			.quality-chart { position:relative; display:grid; grid-template-columns:0 30px minmax(0,1fr) 24px 11px; grid-template-rows:135px 24px; min-width:0; min-height:159px; margin-top:4px; }
 			.quality-chart.no-latency { grid-template-columns:0 30px minmax(0,1fr) 0 0; }
 			.quality-chart.no-packet-loss { grid-template-columns:0 30px minmax(0,1fr) 0 0; }
 			.quality-chart svg { grid-column:3; width:100%; height:135px; overflow:hidden; }
-			.quality-unit { display:flex; align-items:center; justify-content:center; height:135px; color:var(--primary-text-color); font-family:Helvetica,Arial,sans-serif; font-size:11px; font-weight:400; line-height:1; letter-spacing:1px; writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; }
+			.quality-unit { display:flex; align-items:center; justify-content:center; height:135px; color:var(--primary-text-color); font-family:inherit; font-size:11px; font-weight:400; line-height:1; letter-spacing:1px; writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; }
 			.quality-unit.left { position:absolute; left:-8px; top:0; z-index:1; width:11px; grid-column:auto; } .quality-unit.right { position:relative; right:-8px; grid-column:5; transform:none; }
-			.quality-y { position:relative; height:135px; overflow:visible; color:var(--primary-text-color); font-family:Helvetica,Arial,sans-serif; font-size:10px; font-weight:400; }
+			.quality-y { position:relative; height:135px; overflow:visible; color:var(--primary-text-color); font-family:inherit; font-size:10px; font-weight:400; }
 			.quality-y.left { grid-column:2; text-align:right; } .quality-y.right { grid-column:4; text-align:left; }
 			.quality-y span { position:absolute; line-height:1; transform:translateY(-50%); white-space:nowrap; } .quality-y.left span { right:7px; } .quality-y.right span { left:5px; }
 			.quality-latency-area { fill:url(#freebox-latency-fill); stroke:none; }
@@ -2968,7 +2968,7 @@ class FreeboxCard extends HTMLElement {
 			.quality-tooltip i { display:inline-block; width:7px; height:7px; margin-right:5px; border-radius:50%; } .quality-tooltip i.latency { background:#8B5CF6; } .quality-tooltip i.loss { background:#c62828; }
 			.quality-max-marker { pointer-events:none; } .quality-max-marker line { stroke-width:1; vector-effect:non-scaling-stroke; } .quality-max-marker rect { opacity:.96; } .quality-max-marker text { fill:#fff; font-size:12px; font-weight:400; } .quality-max-marker.latency text { fill:#000; } .quality-max-marker.latency line,.quality-max-marker.latency circle { stroke:#8B5CF6; fill:#8B5CF6; } .quality-max-marker.latency rect { fill:#8B5CF6; } .quality-max-marker.loss line,.quality-max-marker.loss circle { stroke:#c62828; fill:#c62828; } .quality-max-marker.loss rect { fill:#c62828; }
 			ha-card.light-theme .quality-y, ha-card.light-theme .quality-unit { color:#202124; } ha-card.dark-theme .quality-y, ha-card.dark-theme .quality-unit { color:#fff; }
-			@media (max-width:520px) { .quality-chart { grid-template-columns:0 29px minmax(0,1fr) 23px 10px; } .quality-chart.no-latency { grid-template-columns:0 29px minmax(0,1fr) 0 0; } .quality-chart.no-packet-loss { grid-template-columns:0 29px minmax(0,1fr) 0 0; } .quality-unit { font-size:10px; } .quality-unit.left { left:-8px; width:11px; } .quality-unit.right { right:-8px; } .quality-y { font-size:10px; } .quality-hover-overlay { left:29px; right:33px; } .quality-chart.no-latency .quality-hover-overlay { left:29px; right:0; } .quality-chart.no-packet-loss .quality-hover-overlay { right:0; } .quality-max-marker text { font-family:Helvetica,Arial,sans-serif; font-size:14px; } .quality-max-marker rect { transform-box:fill-box; transform-origin:center; transform:scale(1.22,1.28); } }
+			@media (max-width:520px) { .quality-chart { grid-template-columns:0 29px minmax(0,1fr) 23px 10px; } .quality-chart.no-latency { grid-template-columns:0 29px minmax(0,1fr) 0 0; } .quality-chart.no-packet-loss { grid-template-columns:0 29px minmax(0,1fr) 0 0; } .quality-unit { font-size:10px; } .quality-unit.left { left:-8px; width:11px; } .quality-unit.right { right:-8px; } .quality-y { font-size:10px; } .quality-hover-overlay { left:29px; right:33px; } .quality-chart.no-latency .quality-hover-overlay { left:29px; right:0; } .quality-chart.no-packet-loss .quality-hover-overlay { right:0; } .quality-max-marker text { font-family:inherit; font-size:14px; } .quality-max-marker rect { transform-box:fill-box; transform-origin:center; transform:scale(1.22,1.28); } }
 			.internet-metric { position:relative; display:grid; grid-template-columns:40px minmax(0,1fr); grid-template-rows:min-content min-content; column-gap:8px; align-items:center; min-width:0; padding:7px 8px; border:1px solid var(--divider-color); border-radius:12px; color:var(--primary-text-color); background:var(--card-background-color); font:inherit; text-align:left; }
 			.internet-metric svg { grid-row:1 / 3; width:40px; height:40px; transform:rotate(-90deg); }
 			.metric-icon { position:absolute; left:8px; top:calc(50% - 3px); display:flex; align-items:center; justify-content:center; width:40px; height:40px; transform:translateY(-50%); pointer-events:none; }
@@ -3010,7 +3010,7 @@ class FreeboxCard extends HTMLElement {
 			@media (prefers-reduced-motion: reduce) { .hardware-mini-graph.fan .hardware-mini-icon { animation:none; } }
 			.hardware-mini-copy { position:relative !important; z-index:2; display:contents; }
 			.hardware-mini-copy small { grid-column:2; grid-row:1; align-self:start; overflow:hidden; color:var(--secondary-text-color); font-size:9px; line-height:1.1; text-overflow:ellipsis; white-space:nowrap; }
-			.hardware-mini-copy strong { grid-column:2; grid-row:2; align-self:start; overflow:hidden; color:var(--primary-text-color); font-family:Helvetica,Arial,sans-serif; font-size:14px; font-weight:700; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
+			.hardware-mini-copy strong { grid-column:2; grid-row:2; align-self:start; overflow:hidden; color:var(--primary-text-color); font-family:inherit; font-size:14px; font-weight:700; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
 			.hardware-tile.raid-status { display:grid; grid-template-columns:32px minmax(0,1fr); grid-template-rows:auto; align-items:center; gap:8px; min-height:44px; border-color:var(--divider-color); background:var(--card-background-color); }
 			.raid-marker { display:flex; align-items:center; justify-content:center; width:32px; height:32px; color:var(--raid-color); }
 			.raid-marker ha-icon { --mdc-icon-size:21px; }
