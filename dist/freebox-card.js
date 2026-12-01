@@ -96,6 +96,8 @@ const TRANSLATIONS = {
 			copied: "Copied",
 			export_csv: "Save as CSV",
 			csv_device: "device",
+			csv_mac: "MAC",
+			csv_ip: "IP",
 			csv_date: "date",
 			csv_time: "time",
 		},
@@ -249,6 +251,8 @@ const TRANSLATIONS = {
 			copied: "Copié",
 			export_csv: "Enregistrer en CSV",
 			csv_device: "appareil",
+			csv_mac: "MAC",
+			csv_ip: "IP",
 			csv_date: "date",
 			csv_time: "heure",
 		},
@@ -525,6 +529,10 @@ class FreeboxCard extends HTMLElement {
 		}
 		if (valueSignature === this._lastRenderSignature) return;
 		this._lastRenderSignature = valueSignature;
+		if (this._trackerDisplaySignature() !== this._lastTrackerDisplaySignature) {
+			this._render();
+			return;
+		}
 		this._updateLiveDom();
 	}
 
@@ -542,6 +550,11 @@ class FreeboxCard extends HTMLElement {
 		});
 	}
 
+	_trackerDisplaySignature() {
+		if (!this._hass || !this._config || this._config.show_devices === false) return "";
+		return JSON.stringify(this._getTrackerData());
+	}
+
 	_getRenderSignature(hass = this._hass) {
 		if (!hass || !this._config) return "";
 		const resolved = this._resolveEntities();
@@ -554,7 +567,7 @@ class FreeboxCard extends HTMLElement {
 		if (this._config.show_devices !== false) this._getScopedNetworkTrackers().forEach((entity) => add(entity.entity_id));
 		const states = [...entityIds].sort().map((entityId) => {
 			const state = hass.states?.[entityId];
-			return state ? [entityId, state.state, state.last_changed, state.last_updated, state.attributes?.unit_of_measurement || ""] : [entityId, null];
+			return state ? [entityId, state.state, state.last_changed, state.last_updated, state.attributes?.unit_of_measurement || "", state.attributes?.ip || "", state.attributes?.mac || ""] : [entityId, null];
 		});
 		return JSON.stringify({ deviceId: this._getSelectedDeviceId(), language: resolveLanguage(hass, this._config.language || "auto"), timeFormat: hass.locale?.time_format || "", dateFormat: hass.locale?.date_format || "", darkMode: Boolean(hass.themes?.darkMode), states });
 	}
@@ -1334,12 +1347,6 @@ class FreeboxCard extends HTMLElement {
 		return this._formatGraphDateTime(new Date(timestamp));
 	}
 
-	_formatTrackerClipboardValue(name, timestamp) {
-		if (!Number.isFinite(timestamp)) return `${String(name ?? "")};;`;
-		const value = new Date(timestamp);
-		return `${String(name ?? "")};${this._formatGraphDate(value)};${this._formatGraphTime(value, "popup")}`;
-	}
-
 	_escapeCsvValue(value) {
 		const text = String(value ?? "");
 		return /[;"\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
@@ -1348,11 +1355,11 @@ class FreeboxCard extends HTMLElement {
 	_exportTrackerCsv(type, items) {
 		if (!["connected", "away"].includes(type) || !Array.isArray(items) || !items.length) return;
 		const rows = [
-			[this._t("csv_device"), this._t("csv_date"), this._t("csv_time")],
+			[this._t("csv_device"), this._t("csv_date"), this._t("csv_time"), this._t("csv_mac"), this._t("csv_ip")],
 			...items.map((item) => {
-				if (!Number.isFinite(item.connectionTimestamp)) return [item.name, "", ""];
+				if (!Number.isFinite(item.connectionTimestamp)) return [item.name, "", "", item.mac, item.ip];
 				const value = new Date(item.connectionTimestamp);
-				return [item.name, this._formatGraphDate(value), this._formatGraphTime(value, "popup")];
+				return [item.name, this._formatGraphDate(value), this._formatGraphTime(value, "popup"), item.mac, item.ip];
 			}),
 		];
 		const csv = `\uFEFF${rows.map((row) => row.map((value) => this._escapeCsvValue(value)).join(";")).join("\r\n")}\r\n`;
@@ -1387,15 +1394,18 @@ class FreeboxCard extends HTMLElement {
 			const device = entity.scopedDevice;
 			const disabled = Boolean(entity.disabled_by || device?.disabled_by);
 			const name = state?.attributes?.friendly_name || entity.name || entity.original_name || entity.entity_id;
+			const macConnection = (device?.connections || []).find((connection) => connection?.[0] === "mac");
+			const mac = String(state?.attributes?.mac || macConnection?.[1] || "").trim();
+			const ip = String(state?.attributes?.ip || "").trim();
 			stats.total += 1;
 			if (disabled) {
 				stats.disabled += 1;
 			} else if (state?.state === "home") {
 				stats.home += 1;
-				connectedNames.push({ name, icon: this._safeIcon(state?.attributes?.icon), connectionTimestamp: this._trackerConnectionTimestamp(state, true) });
+				connectedNames.push({ name, mac, ip, icon: this._safeIcon(state?.attributes?.icon), connectionTimestamp: this._trackerConnectionTimestamp(state, true) });
 			} else {
 				stats.away += 1;
-				awayNames.push({ name, icon: this._safeIcon(state?.attributes?.icon), connectionTimestamp: this._trackerConnectionTimestamp(state, false) });
+				awayNames.push({ name, mac, ip, icon: this._safeIcon(state?.attributes?.icon), connectionTimestamp: this._trackerConnectionTimestamp(state, false) });
 			}
 		}
 		const sortNames = (a, b) => String(a.name).localeCompare(String(b.name), this._getLanguage(), { sensitivity: "base" });
@@ -1562,6 +1572,7 @@ class FreeboxCard extends HTMLElement {
 				${selectedDeviceId && !entities.length ? `<div class="empty"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${escapeHtml(this._t("no_entities"))}</div>` : ""}
 				${singleLayout && this._config.show_card_background !== false ? sectionNavigation : ""}<div class="content${singleLayout ? " single-section-content" : ""}">${singleLayout && this._config.show_card_background === false && sectionNavigation ? `<div class="single-section-panel-shell">${sectionNavigation}<div class="single-section-panel-content">${sectionContent}</div></div>` : sectionContent}</div>
 			</ha-card>`;
+		this._lastTrackerDisplaySignature = this._trackerDisplaySignature();
 		this._bindInteractiveElements();
 		this.shadowRoot.querySelectorAll("details[data-debug-group]").forEach((element) => {
 			element.addEventListener("toggle", () => {
@@ -2574,9 +2585,13 @@ class FreeboxCard extends HTMLElement {
 			this._config.show_disabled_tile !== false ? ["mdi:cancel", "disabled_devices", stats.disabled, "disabled"] : null,
 			this._config.show_total_tile !== false ? ["mdi:devices", "total_devices", stats.total, "total"] : null,
 		].filter(Boolean);
+		const copyButton = (value, className, label = "") => value
+			? `<button type="button" class="${className} tracker-copy" data-copy-value="${this._escape(value)}" title="${this._escape(this._t("copy_value"))}" aria-label="${this._escape(this._t("copy_value"))}"><span>${this._escape(label || value)}</span></button>` : "";
 		const renderList = (key, titleKey, names, count, itemClass = "") => names.length
-			? `<details class="connected-devices-list ${itemClass}" data-tracker-list="${key}"${this._collapsedSections[`tracker_${key}_open`] === true ? " open" : ""}><summary><span><ha-icon icon="mdi:format-list-bulleted"></ha-icon>${escapeHtml(this._t(titleKey))}<em class="connected-count">${count}</em></span><span class="tracker-summary-actions"><button type="button" class="export-button tracker-export" data-tracker-export="${key}" title="${escapeHtml(this._t("export_csv"))}" aria-label="${escapeHtml(this._t("export_csv"))}"><ha-icon icon="mdi:content-save-outline"></ha-icon></button><span class="tracker-chevron" aria-hidden="true"></span></span></summary><div class="connected-device-names">${names.map((item) => { const copyValue = this._formatTrackerClipboardValue(item.name, item.connectionTimestamp); return `<div><ha-icon icon="${this._escape(this._safeIcon(item.icon))}"></ha-icon><button type="button" class="device-name device-name-copy" data-copy-value="${this._escape(copyValue)}" title="${escapeHtml(this._t("copy_value"))}" aria-label="${escapeHtml(this._t("copy_value"))}"><span>${this._escape(item.name)}</span></button>${Number.isFinite(item.connectionTimestamp) ? `<small class="device-connection-date"><em>${escapeHtml(this._t(key === "connected" ? "connected_since" : "last_connection"))}</em>${this._escape(this._formatTrackerConnectionTimestamp(item.connectionTimestamp))}</small>` : ""}</div>`; }).join("")}</div></details>`
-			: "";
+			? `<details class="connected-devices-list ${itemClass}" data-tracker-list="${key}"${this._collapsedSections[`tracker_${key}_open`] === true ? " open" : ""}><summary><span><ha-icon icon="mdi:format-list-bulleted"></ha-icon>${escapeHtml(this._t(titleKey))}<em class="connected-count">${count}</em></span><span class="tracker-summary-actions"><button type="button" class="export-button tracker-export" data-tracker-export="${key}" title="${escapeHtml(this._t("export_csv"))}" aria-label="${escapeHtml(this._t("export_csv"))}"><ha-icon icon="mdi:content-save-outline"></ha-icon></button><span class="tracker-chevron" aria-hidden="true"></span></span></summary><div class="connected-device-names">${names.map((item) => {
+				const date = this._formatTrackerConnectionTimestamp(item.connectionTimestamp);
+				return `<div class="tracker-device-row"><ha-icon icon="${this._escape(this._safeIcon(item.icon))}"></ha-icon><div class="tracker-device-content"><div class="tracker-device-top">${copyButton(item.name, "device-name device-name-copy")}${date ? `<small class="device-connection-date"><em>${escapeHtml(this._t(key === "connected" ? "connected_since" : "last_connection"))}</em>${copyButton(date.replace(" · ", " "), "tracker-date-copy", date)}</small>` : ""}</div><div class="tracker-device-meta">${copyButton(item.ip, "tracker-ip-copy")}${copyButton(item.mac, "tracker-mac-copy")}</div></div></div>`;
+			}).join("")}</div></details>` : "";
 		const connectedList = this._config.show_connected_devices_list !== false
 			? renderList("connected", "connected_devices_list", connectedNames, `${stats.home} / ${stats.home + stats.away}`)
 			: "";
@@ -3092,18 +3107,25 @@ class FreeboxCard extends HTMLElement {
 			.debug-group summary .export-button ha-icon { --mdc-icon-size:17px; color:var(--freebox-accent); }
 			.tracker-chevron { width:7px; height:7px; margin-right:2px; border-right:2px solid var(--secondary-text-color); border-bottom:2px solid var(--secondary-text-color); transform:rotate(45deg); transition:transform .2s ease; }
 			.connected-devices-list[open] .tracker-chevron { transform:rotate(225deg); }
-			.connected-device-names { display:grid; gap:0; padding:4px 12px 8px; border-top:1px solid var(--divider-color); }
-			.connected-device-names > div { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:center; gap:6px; min-width:0; padding:6px 0; }
-			.connected-device-names ha-icon { --mdc-icon-size:14px; flex:0 0 14px; color:#43a047; }
-			.away-devices-list .connected-device-names ha-icon { color:#f59e0b; }
-			.connected-device-names .device-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
-			.connected-device-names .device-name-copy { display:flex; align-items:center; min-width:0; width:max-content; max-width:100%; margin:-5px -6px -5px 0; padding:5px 6px; border:0; border-radius:7px; color:var(--primary-text-color); background:transparent; font:inherit; font-size:12px; font-weight:600; text-align:left; }
-			.connected-device-names .device-name-copy span { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-			.connected-device-names .device-name-copy:hover { color:var(--primary-text-color); background:rgba(128,128,128,.10); }
-			.connected-device-names .device-name-copy.copied { color:#43a047; }
-			.device-connection-date { display:flex; align-items:center; gap:4px; color:var(--secondary-text-color); font-size:10px; font-weight:400; white-space:nowrap; }
+			.connected-device-names { display:grid; padding:4px 12px 8px; border-top:1px solid var(--divider-color); }
+			.tracker-device-row { display:grid; grid-template-columns:14px minmax(0,1fr); gap:6px; min-width:0; padding:7px 0; }
+			.tracker-device-row + .tracker-device-row { border-top:1px solid var(--divider-color); }
+			.tracker-device-row > ha-icon { margin-top:3px; --mdc-icon-size:14px; color:#43a047; }
+			.away-devices-list .tracker-device-row > ha-icon { color:#f59e0b; }
+			.tracker-device-content { display:grid; gap:5px; min-width:0; }
+			.tracker-device-top { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+			.tracker-copy { display:inline-flex; align-items:center; min-width:0; max-width:100%; padding:3px 5px; margin:-3px -5px; border:0; border-radius:6px; background:transparent; color:var(--primary-text-color); font:inherit; text-align:left; cursor:pointer; }
+			.tracker-copy span { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+			.tracker-copy:hover { background:rgba(128,128,128,.10); }
+			.tracker-copy.copied { color:#43a047; }
+			.device-name-copy { flex:0 1 auto; font-size:12px; font-weight:600; }
+			.device-connection-date { display:inline-flex; align-items:center; gap:4px; flex:0 0 auto; color:var(--secondary-text-color); font-size:10px; white-space:nowrap; }
 			.device-connection-date em { font-style:normal; opacity:.8; }
-			@media (max-width:420px) { .connected-device-names > div { grid-template-columns:14px minmax(0,1fr); } .device-connection-date { grid-column:2; margin-top:-2px; } }
+			.tracker-date-copy { color:inherit; font-size:inherit; }
+			.tracker-device-meta { display:flex; align-items:center; flex-wrap:wrap; gap:4px 15px; min-width:0; font-size:10px; }
+			.tracker-ip-copy { color:#64b5f6; }
+			.tracker-mac-copy { color:var(--secondary-text-color); font-variant-numeric:tabular-nums; }
+			@container (max-width:460px) { .tracker-device-content { display:flex; flex-direction:column; } .tracker-device-top { display:contents; } .device-name-copy { order:1; align-self:flex-start; } .tracker-device-meta { order:2; gap:4px 10px; } .device-connection-date { order:3; align-self:flex-start; } }
 			@media (max-width:520px) { .tracker-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 			.debug-panel { padding:15px; }
 			.debug-list { display:grid; gap:10px; }
@@ -3113,7 +3135,6 @@ class FreeboxCard extends HTMLElement {
 			.debug-group summary::-webkit-details-marker { display:none; }
 			.debug-group summary > span { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; }
 			.debug-group summary ha-icon { --mdc-icon-size:17px; color:var(--freebox-accent); }
-			
 			.debug-group summary small { display:inline-flex; align-items:center; justify-content:center; min-width:20px; height:20px; padding:0 5px; border-radius:10px; color:var(--secondary-text-color); background:var(--secondary-background-color); font-size:10px; }
 			.tracker-count { display:inline-flex; align-items:center; justify-content:center; min-width:20px; height:20px; padding:0 6px; border-radius:10px; font-size:10px; font-weight:700; }
 			.tracker-count.total { color:var(--secondary-text-color); background:var(--secondary-background-color); }
