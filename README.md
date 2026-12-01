@@ -48,7 +48,7 @@ Une carte Lovelace responsive pour [Home Assistant](https://www.home-assistant.i
 - Surveillance du matériel : stockage, RAID, ventilateurs et températures, avec mini-graphes d’historique pour les ventilateurs et les températures
 - Contrôle du Wi-Fi, redémarrage avec confirmation et accès direct à Freebox OS, avec adresse IP optionnelle
 - Téléphonie avec suivi et réinitialisation des appels manqués
-- Suivi des appareils connectés, déconnectés et désactivés avec listes détaillées, dates de connexion et export CSV
+- Suivi des appareils connectés, déconnectés et désactivés avec listes détaillées, noms, adresses MAC et IPv4 disponibles, dates de connexion, copie individuelle et export CSV
 - Interface personnalisable : sections réorganisables, visibilité, en-tête et fond configurables
 - Trois modes d’affichage : Standard, Section unique et Compact
 - Configurateur visuel responsive, thèmes clair/sombre, français et anglais, avec outils de diagnostic
@@ -118,6 +118,12 @@ La carte propose trois modes, sélectionnables avec `layout` ou depuis le config
 En mode Compact, les mini-graphiques utilisent la période définie par `history_hours`. L’agrégation s’adapte à la durée sélectionnée pour préserver la lisibilité. Le résumé passe automatiquement de trois à deux, puis une colonne selon la largeur réelle de la carte.
 
 Le configurateur masque les options sans effet dans le mode sélectionné. En mode Compact, les groupes **Boutons du bandeau**, **Mesures en temps réel** et **Informations d’état** sont repliables. Les options non prises en charge par la Freebox restent désactivées avec un message explicatif.
+
+## 📱 Détails des appareils et copie
+
+Les listes **Appareils connectés** et **Appareils déconnectés** affichent le nom de chaque appareil, son adresse IPv4 et son adresse MAC lorsqu'elles sont disponibles, ainsi que sa date de connexion. Des séparateurs discrets distinguent les appareils.
+
+L'adresse IP est lue depuis l'attribut `ip` du `device_tracker` fourni par l'intégration Freebox. Lorsqu'il est disponible, cet attribut peut contenir la dernière IPv4 connue d'un appareil déconnecté. Si l'intégration ne fournit pas d'IP, le champ reste absent.
 
 ## 📤 Export CSV des appareils
 
