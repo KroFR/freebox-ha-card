@@ -48,7 +48,7 @@ A responsive Lovelace card for [Home Assistant](https://www.home-assistant.io/) 
 - Hardware monitoring: storage, RAID, fans, and temperatures, with history mini-graphs for fans and temperatures
 - Wi-Fi control, confirmed Freebox reboot, and direct Freebox OS access with an optional IP address
 - Telephony with missed call monitoring and reset
-- Connected, disconnected, and disabled device tracking with detailed lists, connection dates, and CSV export
+- Connected, disconnected, and disabled device tracking with detailed lists, available names, MAC and IPv4 addresses, connection dates, individual copy actions, and CSV export
 - Customizable interface with reorderable sections, visibility controls, and optional header and background
 - Three display modes: Standard, Single section, and Compact
 - Responsive visual editor with light/dark themes, English and French support, and diagnostic tools
@@ -119,11 +119,17 @@ In Compact mode, sparklines use the period defined by `history_hours`. Aggregati
 
 The visual editor hides settings that have no effect in the selected mode. In Compact mode, the **Header buttons**, **Live metrics**, and **Status information** groups are collapsible. Options unsupported by the selected Freebox remain disabled with an explanatory message.
 
+## 📱 Device details and copying
+
+The **Connected devices** and **Disconnected devices** lists show each device's name, IPv4 address and MAC address when available, and connection date. Subtle separators distinguish individual devices.
+
+The IP address comes from the Freebox integration's `device_tracker` `ip` attribute. When available, it may contain the last known IPv4 address of a disconnected device. If the integration does not expose an IP, the field is omitted. Displaying these details requires no additional Freebox API requests.
+
 ## 📤 Device CSV export
 
 In the **Devices** section, the save icon exports the connected and disconnected device lists separately as CSV files.
 
-The file uses a semicolon as the delimiter and contains the **device**, **date**, and **time** columns. Dates and times follow the Home Assistant user preferences. For connected devices, the date indicates the start of the current connection. For disconnected devices, it indicates the last reachable time reported by the Freebox.
+The file uses a semicolon as the delimiter and contains the **device**, **date**, **time**, **MAC**, and **IP** columns. Dates and times follow the Home Assistant user preferences. For connected devices, the date indicates the start of the current connection. For disconnected devices, it indicates the last reachable time reported by the Freebox. MAC and IP cells remain empty when those values are unavailable.
 
 ## 📶 Wi-Fi and reboot controls
 
