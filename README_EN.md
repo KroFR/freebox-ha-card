@@ -43,7 +43,7 @@ A responsive Lovelace card for [Home Assistant](https://www.home-assistant.io/) 
 ## ✨ Features
 
 - Automatic Freebox and latency sensor detection via the Ping integration
-- Download, upload, latency, packet loss, and synchronized history monitoring with optional zoom and navigation controls
+- Download, upload, latency, packet loss, and synchronized history monitoring with period statistics and optional zoom and navigation controls
 - System information: WAN, model, hardware, firmware, network, and uptime
 - Hardware monitoring: storage, RAID, fans, and temperatures, with history mini-graphs for fans and temperatures
 - Wi-Fi control, confirmed Freebox reboot, and direct Freebox OS access with an optional IP address
@@ -159,6 +159,10 @@ The charts:
 - Keep tooltips aligned with real measurements and ignore values outside the current aggregation tolerance
 - Use responsive axes and adaptive scales on desktop and mobile
 - Show optional maximum-value markers
+- Can display Cacti-style statistics below the charts for the visible period: Current, Average, Maximum, and Total for bandwidth; Current, Average, and Maximum for latency and packet loss
+- Calculate these statistics from the same aggregated series used by the charts, keeping the values consistent with the curves and maximum markers
+- Use time-weighted averaging for packet loss and display `0%` when no loss occurs in the visible period
+- Recalculate statistics when zooming or navigating history without making additional History API requests
 - Can be hidden independently from the **Bandwidth** section
 
 The history settings are available under **Card layout > Bandwidth** in the visual editor.
@@ -211,7 +215,8 @@ The **System** section provides a button that opens the Freebox OS administratio
 | `show_bandwidth_history` | boolean | no | `true` | Show the bandwidth history chart |
 | `show_network_quality_history` | boolean | no | `true` | Show latency and packet loss history; controls the Latency tile in Compact mode |
 | `show_history_maximums` | boolean | no | `true` | Show maximum values on the chart |
-| `enable_history_zoom` | boolean | no | `false` | Enable synchronized zoom and navigation controls for Bandwidth and Network Quality history charts |
+| `show_history_statistics` | boolean | no | `false` | Show statistics below the Bandwidth and Network Quality charts |
+| `show_history_zoom` | boolean | no | `false` | Enable synchronized zoom and navigation controls for Bandwidth and Network Quality history charts |
 | `history_hours` | number | no | `24` | Number of hours displayed in network history charts and sparklines, from 1 to 168 |
 | `hardware_history_hours` | number | no | `24` | Number of hours displayed in temperature and fan mini-graphs, from 1 to 168 |
 | `section_order` | list | no | see below | Display order for card sections |
