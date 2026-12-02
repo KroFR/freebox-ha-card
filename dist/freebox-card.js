@@ -116,8 +116,8 @@ const TRANSLATIONS = {
 			live_metrics: "Live metrics",
 			show_live_metrics: "Show real-time bandwidth metrics",
 			show_history_maximums: "Show maximum values",
-			show_bandwidth_statistics: "Show bandwidth statistics",
-			enable_history_zoom: "Enable zoom & pan",
+			show_history_statistics: "Show history statistics",
+			show_history_zoom: "Show zoom & pan controls",
 			history_settings: "History",
 			general: "General",
 			card_layout: "Card layout",
@@ -276,8 +276,8 @@ const TRANSLATIONS = {
 			live_metrics: "Mesures en temps réel",
 			show_live_metrics: "Afficher les mesures de bande passante en temps réel",
 			show_history_maximums: "Afficher les valeurs maximales",
-			show_bandwidth_statistics: "Afficher les statistiques de bande passante",
-			enable_history_zoom: "Activer le zoom et le déplacement",
+			show_history_statistics: "Afficher les statistiques de l’historique",
+			show_history_zoom: "Afficher les contrôles de zoom et déplacement",
 			history_settings: "Historique",
 			general: "Général",
 			card_layout: "Disposition de la carte",
@@ -444,8 +444,8 @@ class FreeboxCard extends HTMLElement {
 		show_network_quality_history: true,
 		show_live_metrics: true,
 		show_history_maximums: true,
-		show_bandwidth_statistics: false,
-		enable_history_zoom: false,
+		show_history_statistics: false,
+		show_history_zoom: false,
 		history_hours: "24",
 		hardware_history_hours: "24",
 	};
@@ -497,7 +497,7 @@ class FreeboxCard extends HTMLElement {
 		const source = config && typeof config === "object" ? config : {};
 		const safeConfig = {};
 		const stringFields = ["name", "device_id", "layout", "latency_entity", "packet_loss_entity", "download_bandwidth", "upload_bandwidth", "history_hours", "hardware_history_hours", "admin_console_ip"];
-		const booleanFields = ["show_internet", "show_system", "show_hardware", "show_storage_raid", "show_fans", "show_temperatures", "show_telephony", "show_devices", "show_connected_tile", "show_disconnected_tile", "show_disabled_tile", "show_total_tile", "show_connected_devices_list", "show_disconnected_devices_list", "show_debug", "show_header", "show_card_background", "show_wifi_button", "show_reboot_button", "show_admin_console_button", "show_bandwidth_history", "show_network_quality_history", "show_live_metrics", "show_history_maximums", "show_bandwidth_statistics", "enable_history_zoom"];
+		const booleanFields = ["show_internet", "show_system", "show_hardware", "show_storage_raid", "show_fans", "show_temperatures", "show_telephony", "show_devices", "show_connected_tile", "show_disconnected_tile", "show_disabled_tile", "show_total_tile", "show_connected_devices_list", "show_disconnected_devices_list", "show_debug", "show_header", "show_card_background", "show_wifi_button", "show_reboot_button", "show_admin_console_button", "show_bandwidth_history", "show_network_quality_history", "show_live_metrics", "show_history_maximums", "show_history_statistics", "show_history_zoom"];
 		for (const key of stringFields)
 			if (typeof source[key] === "string") safeConfig[key] = source[key].slice(0, 512);
 		for (const key of booleanFields)
@@ -508,10 +508,10 @@ class FreeboxCard extends HTMLElement {
 		if (Array.isArray(source.section_order))
 			safeConfig.section_order = [...new Set(source.section_order.filter((key) => allowedSections.has(key)))];
 		const previousHistoryHours = this._config?.history_hours;
-		const previousZoomEnabled = this._config?.enable_history_zoom;
+		const previousZoomEnabled = this._config?.show_history_zoom;
 		const previousDeviceId = this._config?.device_id || "";
 		this._config = { ...FreeboxCard.FIELD_DEFAULTS, ...safeConfig };
-		if (previousHistoryHours !== this._config.history_hours || previousZoomEnabled !== this._config.enable_history_zoom) this._visibleHistoryWindow = null;
+		if (previousHistoryHours !== this._config.history_hours || previousZoomEnabled !== this._config.show_history_zoom) this._visibleHistoryWindow = null;
 		if (previousDeviceId !== (this._config.device_id || "")) this._resetDeviceScopedData();
 		this._lastRenderSignature = "";
 		this._render();
@@ -2073,7 +2073,7 @@ class FreeboxCard extends HTMLElement {
 
 	_getVisibleHistoryWindow() {
 		const full = this._getSharedHistoryWindow();
-		if (this._config.enable_history_zoom === false || !this._visibleHistoryWindow) return full;
+		if (this._config.show_history_zoom === false || !this._visibleHistoryWindow) return full;
 		const duration = Math.min(full.end - full.start, Math.max(30 * 60 * 1000, this._visibleHistoryWindow.end - this._visibleHistoryWindow.start));
 		let start = Math.max(full.start, Math.min(this._visibleHistoryWindow.start, full.end - duration));
 		return { hours: duration / 3600000, start, end: start + duration };
@@ -2096,14 +2096,14 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_historySharedToolbar() {
-		if (this._config.enable_history_zoom === false) return "";
+		if (this._config.show_history_zoom === false) return "";
 		const { hours, start, end } = this._getVisibleHistoryWindow();
 		const bucketDuration = this._historyBucketDuration(end - start);
 		return `<div class="history-shared-toolbar"><div class="history-shared-title"><span>${escapeHtml(this._t("history"))}</span><small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small></div>${this._historyZoomControls()}</div>`;
 	}
 
 	_historyZoomControls() {
-		if (this._config.enable_history_zoom === false) return "";
+		if (this._config.show_history_zoom === false) return "";
 		const full = this._getSharedHistoryWindow(), visible = this._getVisibleHistoryWindow();
 		const fullDuration = full.end - full.start;
 		const visibleDuration = visible.end - visible.start;
@@ -2117,7 +2117,7 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_zoomHistory(factor, anchorTimestamp = null) {
-		if (this._config.enable_history_zoom === false) return;
+		if (this._config.show_history_zoom === false) return;
 		const full = this._getSharedHistoryWindow(), visible = this._getVisibleHistoryWindow();
 		const currentDuration = visible.end - visible.start;
 		const nextDuration = Math.min(full.end - full.start, Math.max(30 * 60 * 1000, currentDuration * factor));
@@ -2130,14 +2130,14 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_panHistoryStep(direction) {
-		if (this._config.enable_history_zoom === false) return;
+		if (this._config.show_history_zoom === false) return;
 		const visible = this._getVisibleHistoryWindow();
 		const duration = visible.end - visible.start;
 		this._panHistory((direction === "older" ? -1 : 1) * duration * 0.25);
 	}
 
 	_panHistory(deltaMs) {
-		if (this._config.enable_history_zoom === false) return;
+		if (this._config.show_history_zoom === false) return;
 		const full = this._getSharedHistoryWindow(), visible = this._getVisibleHistoryWindow();
 		const duration = visible.end - visible.start;
 		if (duration >= full.end - full.start) return;
@@ -2167,7 +2167,7 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_initializeHistoryZoom() {
-		if (this._config.enable_history_zoom === false) return;
+		if (this._config.show_history_zoom === false) return;
 		this.shadowRoot.querySelectorAll("[data-history-zoom]").forEach((button) => button.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); if (button.disabled) return; this._zoomHistory(button.dataset.historyZoom === "in" ? 0.5 : 2); }));
 		this.shadowRoot.querySelectorAll("[data-history-reset]").forEach((button) => button.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); if (button.disabled) return; this._resetHistoryZoom(); }));
 		this.shadowRoot.querySelectorAll("[data-history-pan]").forEach((button) => button.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); if (button.disabled) return; this._panHistoryStep(button.dataset.historyPan); }));
@@ -2277,7 +2277,7 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_bandwidthStatistics(downloadEntity, uploadEntity, start, end, bucketDuration, groupedDownload = null, groupedUpload = null) {
-		if (this._config.show_bandwidth_statistics === false) return "";
+		if (this._config.show_history_statistics === false) return "";
 		const downloadSeries = groupedDownload || this._groupHistoryPoints(this._bandwidthHistory.series[downloadEntity] || [], start, end, bucketDuration);
 		const uploadSeries = groupedUpload || this._groupHistoryPoints(this._bandwidthHistory.series[uploadEntity] || [], start, end, bucketDuration);
 		const rows = [
@@ -2296,7 +2296,7 @@ class FreeboxCard extends HTMLElement {
 		const upload = this._bandwidthHistory.series[uploadEntity] || [];
 		const points = [...download, ...upload].filter((point) => point.timestamp >= start && point.timestamp <= end);
 		if (!points.length) {
-			return `<div class="bandwidth-history${this._config.show_live_metrics === false ? " no-live-metrics" : ""}"><div class="history-title"><span>${escapeHtml(this._t("bandwidth_history"))}</span>${this._config.enable_history_zoom === false ? `<small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small>` : ""}</div><div class="history-empty">${escapeHtml(this._t("no_history"))}</div></div>`;
+			return `<div class="bandwidth-history${this._config.show_live_metrics === false ? " no-live-metrics" : ""}"><div class="history-title"><span>${escapeHtml(this._t("bandwidth_history"))}</span>${this._config.show_history_zoom === false ? `<small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small>` : ""}</div><div class="history-empty">${escapeHtml(this._t("no_history"))}</div></div>`;
 		}
 		const width = 600, height = 150;
 		const groupedDownload = this._groupHistoryPoints(download, start, end, bucketDuration);
@@ -2336,7 +2336,7 @@ class FreeboxCard extends HTMLElement {
 			const top = (1 - ratio) * 100;
 			return `<span style="top:${top}%">${this._escape(new Intl.NumberFormat(this._getLanguage(), { maximumFractionDigits: 0 }).format(roundedMaximum * ratio))}</span>`;
 		}).join("");
-		return `<div class="bandwidth-history${this._config.show_live_metrics === false ? " no-live-metrics" : ""}"><div class="history-title"><span>${escapeHtml(this._t("bandwidth_history"))}</span>${this._config.enable_history_zoom === false ? `<small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small>` : ""}</div><div class="history-chart" data-history-start="${start}" data-history-end="${end}" data-history-maximum="${roundedMaximum}" data-history-tolerance="${bucketDuration}"><div class="history-unit">Mbit/s</div><div class="history-y">${yLabels}</div><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-label="${this._escape(this._t("bandwidth_history"))}"><defs><linearGradient id="freebox-download-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2196f3" stop-opacity=".55"></stop><stop offset="100%" stop-color="#2196f3" stop-opacity=".10"></stop></linearGradient><linearGradient id="freebox-upload-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4caf50" stop-opacity=".50"></stop><stop offset="100%" stop-color="#4caf50" stop-opacity=".09"></stop></linearGradient></defs>${horizontalGrid}${downloadArea ? `<path class="history-area history-download-area" d="${downloadArea}"></path>` : ""}${uploadArea ? `<path class="history-area history-upload-area" d="${uploadArea}"></path>` : ""}${downloadPath ? `<path class="history-line history-download" d="${downloadPath}"></path>` : ""}${uploadPath ? `<path class="history-line history-upload" d="${uploadPath}"></path>` : ""}${downloadMaxMarker}${uploadMaxMarker}</svg><div class="history-hover-overlay" aria-label="Bandwidth history values"></div><div class="history-cursor" hidden></div><span class="history-hover-dot history-hover-download" hidden></span><span class="history-hover-dot history-hover-upload" hidden></span><div class="history-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}">${labels}</div></div>${this._bandwidthStatistics(downloadEntity, uploadEntity, start, end, bucketDuration, groupedDownload, groupedUpload)}</div>`;
+		return `<div class="bandwidth-history${this._config.show_live_metrics === false ? " no-live-metrics" : ""}"><div class="history-title"><span>${escapeHtml(this._t("bandwidth_history"))}</span>${this._config.show_history_zoom === false ? `<small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small>` : ""}</div><div class="history-chart" data-history-start="${start}" data-history-end="${end}" data-history-maximum="${roundedMaximum}" data-history-tolerance="${bucketDuration}"><div class="history-unit">Mbit/s</div><div class="history-y">${yLabels}</div><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-label="${this._escape(this._t("bandwidth_history"))}"><defs><linearGradient id="freebox-download-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2196f3" stop-opacity=".55"></stop><stop offset="100%" stop-color="#2196f3" stop-opacity=".10"></stop></linearGradient><linearGradient id="freebox-upload-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4caf50" stop-opacity=".50"></stop><stop offset="100%" stop-color="#4caf50" stop-opacity=".09"></stop></linearGradient></defs>${horizontalGrid}${downloadArea ? `<path class="history-area history-download-area" d="${downloadArea}"></path>` : ""}${uploadArea ? `<path class="history-area history-upload-area" d="${uploadArea}"></path>` : ""}${downloadPath ? `<path class="history-line history-download" d="${downloadPath}"></path>` : ""}${uploadPath ? `<path class="history-line history-upload" d="${uploadPath}"></path>` : ""}${downloadMaxMarker}${uploadMaxMarker}</svg><div class="history-hover-overlay" aria-label="Bandwidth history values"></div><div class="history-cursor" hidden></div><span class="history-hover-dot history-hover-download" hidden></span><span class="history-hover-dot history-hover-upload" hidden></span><div class="history-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}">${labels}</div></div>${this._bandwidthStatistics(downloadEntity, uploadEntity, start, end, bucketDuration, groupedDownload, groupedUpload)}</div>`;
 	}
 
 	_formatNetworkQualityStatistic(value, unit) {
@@ -2361,7 +2361,7 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_networkQualityStatistics(latency, packetLoss, start, end, bucketDuration) {
-		if (this._config.show_bandwidth_statistics === false) return "";
+		if (this._config.show_history_statistics === false) return "";
 		const rows = [
 			["latency", this._t("latency"), "ms", this._networkQualitySeriesStatistics(latency, start, end, bucketDuration)],
 			["loss", this._t("packet_loss"), "%", this._networkQualitySeriesStatistics(packetLoss, start, end, bucketDuration) || (packetLoss ? { current: 0, average: 0, maximum: 0 } : null)],
@@ -2415,7 +2415,7 @@ class FreeboxCard extends HTMLElement {
 		const lossPeak = Math.max(0, ...packetLoss.map((point) => point.value));
 		const lossMaxMarker = marker(packetLoss, lossPeak, "loss", lossMax, "%");
 		this._networkQualityHoverData = { latency, packetLoss };
-		return `<div class="network-quality-history"><div class="history-title"><span>${escapeHtml(qualityHistoryTitle)}</span>${this._config.enable_history_zoom === false ? `<small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small>` : ""}</div><div class="quality-chart ${hasLatency ? "has-latency" : "no-latency"} ${hasPacketLoss ? "has-packet-loss" : "no-packet-loss"}" data-history-start="${start}" data-history-end="${end}" data-latency-max="${latencyMax}" data-loss-max="${lossMax}" data-history-tolerance="${bucketDuration}">${hasLatency ? `<div class="quality-unit left">${escapeHtml(this._t("latency"))} (ms)</div><div class="quality-y left">${leftLabels}</div>` : hasPacketLoss ? `<div class="quality-unit left packet-loss-only">${escapeHtml(this._t("packet_loss"))} (%)</div><div class="quality-y left packet-loss-only">${leftLabels}</div>` : ""}<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><defs><linearGradient id="freebox-latency-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8B5CF6" stop-opacity=".42"></stop><stop offset="100%" stop-color="#8B5CF6" stop-opacity=".06"></stop></linearGradient></defs>${grid}${latencyArea ? `<path class="quality-latency-area" d="${latencyArea}"></path>` : ""}${bars}${segments}${latencyMaxMarker}${lossMaxMarker}</svg>${hasLatency && hasPacketLoss ? `<div class="quality-y right">${rightLabels}</div><div class="quality-unit right">${escapeHtml(this._t("packet_loss"))} (%)</div>` : ""}<div class="quality-hover-overlay"></div><div class="quality-cursor" hidden></div>${hasLatency ? `<span class="quality-hover-dot quality-hover-latency" hidden></span>` : ""}${hasPacketLoss ? `<span class="quality-hover-dot quality-hover-loss" hidden></span>` : ""}<div class="quality-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}"></div></div>${this._networkQualityStatistics(latency, packetLoss, start, end, bucketDuration)}</div>`;
+		return `<div class="network-quality-history"><div class="history-title"><span>${escapeHtml(qualityHistoryTitle)}</span>${this._config.show_history_zoom === false ? `<small>${escapeHtml(this._historyAverageLabel(bucketDuration))} · ${escapeHtml(this._formatHistoryMaximum(hours))} h</small>` : ""}</div><div class="quality-chart ${hasLatency ? "has-latency" : "no-latency"} ${hasPacketLoss ? "has-packet-loss" : "no-packet-loss"}" data-history-start="${start}" data-history-end="${end}" data-latency-max="${latencyMax}" data-loss-max="${lossMax}" data-history-tolerance="${bucketDuration}">${hasLatency ? `<div class="quality-unit left">${escapeHtml(this._t("latency"))} (ms)</div><div class="quality-y left">${leftLabels}</div>` : hasPacketLoss ? `<div class="quality-unit left packet-loss-only">${escapeHtml(this._t("packet_loss"))} (%)</div><div class="quality-y left packet-loss-only">${leftLabels}</div>` : ""}<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><defs><linearGradient id="freebox-latency-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8B5CF6" stop-opacity=".42"></stop><stop offset="100%" stop-color="#8B5CF6" stop-opacity=".06"></stop></linearGradient></defs>${grid}${latencyArea ? `<path class="quality-latency-area" d="${latencyArea}"></path>` : ""}${bars}${segments}${latencyMaxMarker}${lossMaxMarker}</svg>${hasLatency && hasPacketLoss ? `<div class="quality-y right">${rightLabels}</div><div class="quality-unit right">${escapeHtml(this._t("packet_loss"))} (%)</div>` : ""}<div class="quality-hover-overlay"></div><div class="quality-cursor" hidden></div>${hasLatency ? `<span class="quality-hover-dot quality-hover-latency" hidden></span>` : ""}${hasPacketLoss ? `<span class="quality-hover-dot quality-hover-loss" hidden></span>` : ""}<div class="quality-tooltip" hidden></div><div class="history-x" data-history-hours="${hours}"></div></div>${this._networkQualityStatistics(latency, packetLoss, start, end, bucketDuration)}</div>`;
 	}
 
 	_getHardwareHistoryHours() {
@@ -3434,7 +3434,7 @@ class FreeboxCardEditor extends HTMLElement {
 						<div class="option-group-title"><ha-icon icon="mdi:chart-line"></ha-icon><span>${escapeHtml(this._et("history_settings"))}</span></div>
 						<div class="option-group-content history-options">
 							<div class="history-primary">${this._switchRow("show_bandwidth_history", this._et("show_bandwidth_history"))}${this._switchRow("show_network_quality_history", this._et("show_network_quality_history"))}<label>${escapeHtml(this._et("history_hours"))}<input data-config="history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label></div>
-							<div class="history-secondary">${this._switchRow("show_history_maximums", this._et("show_history_maximums"))}${this._switchRow("show_bandwidth_statistics", this._et("show_bandwidth_statistics"))}${this._switchRow("enable_history_zoom", this._et("enable_history_zoom"))}</div>
+							<div class="history-secondary">${this._switchRow("show_history_maximums", this._et("show_history_maximums"))}${this._switchRow("show_history_statistics", this._et("show_history_statistics"))}${this._switchRow("show_history_zoom", this._et("show_history_zoom"))}</div>
 						</div>
 					</div>
 				</div>`
