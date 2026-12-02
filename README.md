@@ -14,7 +14,7 @@ Une carte Lovelace responsive pour [Home Assistant](https://www.home-assistant.i
 
 | Thème clair | Thème sombre |
 |---|---|
-| <img width="500" height="588" alt="image" src="https://github.com/user-attachments/assets/f9d12913-d2c4-425b-8f51-692410b81931" /> | <img width="505" height="589" alt="image" src="https://github.com/user-attachments/assets/7c606d1b-fd00-4db9-ba54-133bab54a9bf" /> |
+| <img width="501" height="688" alt="image" src="https://github.com/user-attachments/assets/3228338e-7400-4164-808b-a714b32890e9" /> | <img width="503" height="691" alt="image" src="https://github.com/user-attachments/assets/80cc2335-aa83-4fba-adca-be8c5caae41f" /> |
 
 ### Système
 
@@ -43,7 +43,7 @@ Une carte Lovelace responsive pour [Home Assistant](https://www.home-assistant.i
 ## ✨ Fonctionnalités
 
 - Détection automatique de la Freebox et du capteur de latence via l’intégration Ping
-- Suivi des débits descendant et montant, de la latence, de la perte de paquets et de leurs historiques synchronisés, avec zoom et navigation optionnels
+- Suivi des débits descendant et montant, de la latence, de la perte de paquets et de leurs historiques synchronisés, avec statistiques de période, zoom et navigation optionnels
 - Informations système : WAN, modèle, hardware, firmware, réseau et disponibilité
 - Surveillance du matériel : stockage, RAID, ventilateurs et températures, avec mini-graphes d’historique pour les ventilateurs et les températures
 - Contrôle du Wi-Fi, redémarrage avec confirmation et accès direct à Freebox OS, avec adresse IP optionnelle
@@ -107,7 +107,7 @@ La carte propose trois modes, sélectionnables avec `layout` ou depuis le config
 
 | Thème clair | Thème sombre |
 |---|---|
-| <img width="502" height="748" alt="image" src="https://github.com/user-attachments/assets/84140069-4400-410e-bdd7-91acd4055aa7" /> | <img width="504" height="752" alt="image" src="https://github.com/user-attachments/assets/9e1fb2a0-d5fb-4b1d-aaef-83cbf76bb811" /> |
+| <img width="502" height="736" alt="image" src="https://github.com/user-attachments/assets/e02cccca-e878-4037-a34b-6c13bee686f5" /> | <img width="505" height="739" alt="image" src="https://github.com/user-attachments/assets/296d2e57-d530-4cf3-8499-c6021338016b" /> |
 
 - **Compact** (`compact`) : affiche les informations essentielles dans un format réduit, avec les débits descendant et montant, la latence et leurs mini-graphiques, puis un résumé de l’état Internet, de la disponibilité, des appareils connectés, de l’espace utilisé, des appels manqués et de la température CPU lorsque ces données sont disponibles.
 
@@ -159,11 +159,16 @@ Les graphiques :
 - Affichent les valeurs Download et Upload, ou Latence et Perte de paquets, au survol
 - Utilisent des axes responsives et des échelles adaptatives sur ordinateur et mobile
 - Affichent facultativement les valeurs maximales
+- Peuvent afficher sous les graphiques des statistiques de style Cacti calculées sur la période visible : valeur actuelle, moyenne, maximum et volume total pour la bande passante ; valeur actuelle, moyenne et maximum pour la latence et la perte de paquets
+- Calculent ces statistiques à partir des mêmes séries agrégées que les graphiques afin de conserver des valeurs cohérentes avec les courbes et les marqueurs maximum
+- Utilisent une moyenne pondérée dans le temps pour la perte de paquets et affichent `0 %` lorsqu’aucune perte n’est présente dans la période visible
+- Recalculent les statistiques lors d’un zoom ou d’un déplacement dans l’historique, sans nouvel appel à l’API History
 - Peuvent être masqués indépendamment de la section **Bande passante**
+
 
 ### Zoom et navigation
 
-Configurez `enable_history_zoom: true` pour activer le zoom et la navigation synchronisés sur les deux graphiques. La fonction est désactivée par défaut afin de conserver le comportement classique.
+Configurez `show_history_zoom: true` pour activer le zoom et la navigation synchronisés sur les deux graphiques. La fonction est désactivée par défaut afin de conserver le comportement classique.
 
 Lorsque la fonction est activée :
 
@@ -209,7 +214,8 @@ La section **Système** propose un bouton ouvrant l’interface d’administrati
 | `show_bandwidth_history` | booléen | non | `true` | Afficher le graphique d’historique de la bande passante |
 | `show_network_quality_history` | booléen | non | `true` | Afficher l’historique de la latence et de la perte de paquets ; contrôle la tuile Latence en mode Compact |
 | `show_history_maximums` | booléen | non | `true` | Afficher les valeurs maximales sur le graphique |
-| `enable_history_zoom` | booléen | non | `false` | Activer le zoom et la navigation synchronisés pour les historiques Bande passante et Qualité réseau |
+| `show_history_statistics` | booléen | non | `false` | Afficher les statistiques sous les graphiques Bande passante et Qualité réseau |
+| `show_history_zoom` | booléen | non | `false` | Activer le zoom et la navigation synchronisés pour les historiques Bande passante et Qualité réseau |
 | `history_hours` | nombre | non | `24` | Nombre d’heures affichées dans les graphiques et mini-graphiques réseau, de 1 à 168 |
 | `hardware_history_hours` | nombre | non | `24` | Nombre d’heures affichées dans les mini-graphes des températures et ventilateurs, de 1 à 168 |
 | `section_order` | liste | non | voir ci-dessous | Ordre d’affichage des sections |
