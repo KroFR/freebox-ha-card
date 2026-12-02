@@ -170,7 +170,7 @@ const TRANSLATIONS = {
 			show_total_tile: "Show Total tile",
 			show_connected_devices_list: "Show connected devices list",
 			show_disconnected_devices_list: "Show disconnected devices list",
-			auto: "Auto",
+			auto: "Automatic",
 		},
 	},
 	fr: {
@@ -330,7 +330,7 @@ const TRANSLATIONS = {
 			show_total_tile: "Afficher la tuile Total",
 			show_connected_devices_list: "Afficher la liste des appareils connectés",
 			show_disconnected_devices_list: "Afficher la liste des appareils déconnectés",
-			auto: "Auto",
+			auto: "Automatique",
 		},
 	},
 };
