@@ -14,7 +14,7 @@ A responsive Lovelace card for [Home Assistant](https://www.home-assistant.io/) 
 
 | Light Theme | Dark Theme |
 |---|---|
-| <img width="500" height="588" alt="image" src="https://github.com/user-attachments/assets/ee2056cf-e0e0-4fc9-9249-7b0012b5911d" /> | <img width="504" height="589" alt="image" src="https://github.com/user-attachments/assets/5e56d01c-eaf4-4629-a7e6-476943f252e8" /> |
+| <img width="502" height="688" alt="image" src="https://github.com/user-attachments/assets/b1529338-0d09-49a9-92c6-c6c2bdb3017e" /> | <img width="504" height="690" alt="image" src="https://github.com/user-attachments/assets/a9f1b1e3-6e3f-4bd6-a156-ac3e6586caab" /> |
 
 ### System
 
@@ -107,7 +107,7 @@ The card provides three modes, selectable with `layout` or from the visual edito
 
 | Light Theme | Dark Theme |
 |---|---|
-| <img width="503" height="748" alt="image" src="https://github.com/user-attachments/assets/8112567c-fe00-4d02-9afb-db562add76b7" /> | <img width="504" height="750" alt="image" src="https://github.com/user-attachments/assets/eee07e22-f241-4ff2-ac53-d11252e29e69" /> |
+| <img width="501" height="735" alt="image" src="https://github.com/user-attachments/assets/d2975683-bc3f-4ba3-8195-61023d298e46" /> | <img width="504" height="737" alt="image" src="https://github.com/user-attachments/assets/6dc03363-6ace-4e16-8f2e-1cb28ad3fe2a" /> |
 
 - **Compact** (`compact`): displays essential information in a reduced format, with real-time download, upload, and latency values and their sparklines, followed by a summary of Internet status, uptime, connected devices, used storage, missed calls, and CPU temperature when those values are available.
 
