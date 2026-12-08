@@ -611,7 +611,7 @@ class FreeboxCard extends HTMLElement {
 			this._historySlotTimer = null;
 			this._checkHistoryRefresh();
 			this._scheduleNextHistorySlot();
-		}, Math.max(1, next - now));
+		}, Math.max(1, next - now + 100));
 	}
 
 	_stopHistoryRefresh() {
