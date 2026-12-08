@@ -490,6 +490,12 @@ class FreeboxCard extends HTMLElement {
 		this._sharedHistoryWindow = null;
 		this._visibleHistoryWindow = null;
 		this._historyPanState = null;
+		this._historyRefreshTimer = null;
+		this._historySlotTimer = null;
+		this._historySlotRetryTimer = null;
+		this._historyLastSlot = Math.floor((Date.now() - 15000) / 300000) * 300000 + 15000;
+		this._historyRenderTimer = null;
+		this._historyVisibilityHandler = () => this._checkHistoryRefresh();
 		this._upnpMatch = null;
 	}
 
@@ -583,7 +589,86 @@ class FreeboxCard extends HTMLElement {
 		return JSON.stringify({ deviceId: this._getSelectedDeviceId(), language: resolveLanguage(hass, this._config.language || "auto"), timeFormat: hass.locale?.time_format || "", dateFormat: hass.locale?.date_format || "", darkMode: Boolean(hass.themes?.darkMode), states });
 	}
 
+	connectedCallback() {
+		document.addEventListener("visibilitychange", this._historyVisibilityHandler);
+		this._startHistoryRefresh();
+		if (this._hass && this._config) this._checkHistoryRefresh();
+	}
+
+	_startHistoryRefresh() {
+		if (this._historyRefreshTimer) return;
+		// Keep the existing one-minute check for hardware history and recovery.
+		this._historyRefreshTimer = setInterval(() => this._checkHistoryRefresh(), 60000);
+		this._scheduleNextHistorySlot();
+	}
+
+	_scheduleNextHistorySlot() {
+		clearTimeout(this._historySlotTimer);
+		if (!this.isConnected) return;
+		const now = Date.now();
+		const next = (Math.floor((now - 15000) / 300000) + 1) * 300000 + 15000;
+		this._historySlotTimer = setTimeout(() => {
+			this._historySlotTimer = null;
+			this._checkHistoryRefresh();
+			this._scheduleNextHistorySlot();
+		}, Math.max(1, next - now));
+	}
+
+	_stopHistoryRefresh() {
+		clearInterval(this._historyRefreshTimer);
+		clearTimeout(this._historySlotTimer);
+		clearTimeout(this._historySlotRetryTimer);
+		this._historyRefreshTimer = null;
+		this._historySlotTimer = null;
+		this._historySlotRetryTimer = null;
+	}
+	_checkHistoryRefresh() {
+		if (!this.isConnected || document.hidden || !this._hass || !this._config) {
+			return;
+		}
+		const now = Date.now();
+		const expired = (cache) => !cache.loading && (!cache.loadedAt || now - cache.loadedAt >= 300000);
+		const slot = Math.floor((now - 15000) / 300000) * 300000 + 15000;
+		const slotDue = slot > this._historyLastSlot;
+		const e = this._resolveEntities();
+		const hasInternet = this._config.layout !== "compact" && this._config.show_internet !== false;
+		if (slotDue) {
+			const bandwidthEnabled = hasInternet && this._config.show_bandwidth_history !== false && (e.download || e.upload);
+			const qualityEnabled = hasInternet && this._config.show_network_quality_history !== false && (e.latency || e.packetLoss);
+			if ((bandwidthEnabled && this._bandwidthHistory.loading) || (qualityEnabled && this._networkQualityHistory.loading)) {
+				if (!this._historySlotRetryTimer) {
+					this._historySlotRetryTimer = setTimeout(() => {
+						this._historySlotRetryTimer = null;
+						this._checkHistoryRefresh();
+					}, 5000);
+				}
+			} else {
+				this._historyLastSlot = slot;
+				// A slot bypasses the age-based cache, but not the in-flight request guard.
+				if (bandwidthEnabled && this._bandwidthHistory.loadedAt < slot) this._loadBandwidthHistory(e.download, e.upload, true);
+				if (qualityEnabled && this._networkQualityHistory.loadedAt < slot) this._loadNetworkQualityHistory(e.latency, e.packetLoss, true);
+			}
+		}
+		const tiles = this.shadowRoot?.querySelectorAll("[data-hardware-history-entity]");
+		if (tiles?.length && expired(this._hardwareHistory)) {
+			const entries = Object.fromEntries([...tiles].map((tile) => [tile.dataset.hardwareHistoryEntity, tile.dataset.hardwareHistoryType]));
+			this._loadHardwareHistory(entries);
+		}
+	}
+	_refreshHistoryWindow() {
+		if (this._config.layout === "compact" || !this._sharedHistoryWindow) return;
+		const hours = this._sharedHistoryWindow.hours;
+		const end = Date.now();
+		this._sharedHistoryWindow = { hours, end, start: end - hours * 3600000 };
+		this._sharedHistoryTicks = null;
+		// Keep a manually selected zoom/pan window, clamped by _getVisibleHistoryWindow().
+	}
+
 	disconnectedCallback() {
+		this._stopHistoryRefresh();
+		clearTimeout(this._historyRenderTimer);
+		this._historyRenderTimer = null;
+		document.removeEventListener("visibilitychange", this._historyVisibilityHandler);
 		if (typeof this._unsubscribeCollapsedSections === "function") this._unsubscribeCollapsedSections();
 		this._unsubscribeCollapsedSections = null;
 		if (typeof this._unsubscribeActiveSection === "function") this._unsubscribeActiveSection();
@@ -1918,43 +2003,71 @@ class FreeboxCard extends HTMLElement {
 		});
 	}
 
-	async _loadHistorySeries({ entityIds, hours, cacheProperty, normalize, errorLabel }) {
+	async _loadHistorySeries({ entityIds, hours, cacheProperty, normalize, errorLabel, forceRefresh = false }) {
 		const validEntityIds = [...new Set(entityIds)].filter((id) => this._isValidEntityId(id));
-		if (!this._hass?.callApi || !validEntityIds.length) return false;
+		if (!this._hass?.callApi || !validEntityIds.length) {
+			return false;
+		}
 		const boundedHours = Math.min(Math.max(Number.parseInt(hours, 10) || 24, 1), 168);
 		const key = `${validEntityIds.join("|")}|${boundedHours}`;
 		const cache = this[cacheProperty];
-		if ((cache.key === key && Date.now() - cache.loadedAt < 300000) || cache.loading) return false;
-		this[cacheProperty] = { ...cache, key, loading: true };
+		if ((!forceRefresh && cache.key === key && Date.now() - cache.loadedAt < 300000) || cache.loading) {
+			return false;
+		}
+		const request = { ...cache, key, loading: true };
+		this[cacheProperty] = request;
 		try {
 			const end = new Date();
 			const start = new Date(end.getTime() - boundedHours * 3600000);
 			const query = new URLSearchParams({ filter_entity_id: validEntityIds.join(","), end_time: end.toISOString(), significant_changes_only: "0" });
 			const history = await this._hass.callApi("GET", `history/period/${start.toISOString()}?${query.toString()}`);
 			const series = Object.fromEntries(validEntityIds.map((id) => [id, normalize(history, id)]));
+			if (this[cacheProperty] !== request) {
+				return false;
+			}
 			this[cacheProperty] = { key, loadedAt: Date.now(), loading: false, series };
+			return true;
 		} catch (error) {
 			console.error(`[freebox-card][${errorLabel}] Unable to load history`, { error, entityIds: validEntityIds, hours: boundedHours });
-			this[cacheProperty] = { key, loadedAt: Date.now(), loading: false, series: {} };
+			if (this[cacheProperty] === request) {
+				this[cacheProperty] = { ...cache, loading: false, loadedAt: Date.now() - 240000 };
+			}
+			return false;
 		}
-		return true;
 	}
 
-	async _loadBandwidthHistory(downloadEntity, uploadEntity) {
+	async _loadBandwidthHistory(downloadEntity, uploadEntity, forceRefresh = false) {
 		if (!this._config.show_bandwidth_history && this._config.layout !== "compact") return;
-		const loaded = await this._loadHistorySeries({ entityIds: [downloadEntity, uploadEntity], hours: this._config.history_hours, cacheProperty: "_bandwidthHistory", normalize: (history, id) => this._normalizeBandwidthHistory(history, id), errorLabel: "bandwidth-history" });
-		if (loaded) this._refreshAfterHistoryLoad();
+		const loaded = await this._loadHistorySeries({ entityIds: [downloadEntity, uploadEntity], hours: this._config.history_hours, cacheProperty: "_bandwidthHistory", normalize: (history, id) => this._normalizeBandwidthHistory(history, id), errorLabel: "bandwidth-history", forceRefresh });
+		if (loaded) {
+			this._refreshHistoryWindow();
+			this._refreshAfterHistoryLoad();
+		}
 	}
 
-	async _loadNetworkQualityHistory(latencyEntity, packetLossEntity) {
+	async _loadNetworkQualityHistory(latencyEntity, packetLossEntity, forceRefresh = false) {
 		if (!this._config.show_network_quality_history && this._config.layout !== "compact") return;
-		const loaded = await this._loadHistorySeries({ entityIds: [latencyEntity, packetLossEntity], hours: this._config.history_hours, cacheProperty: "_networkQualityHistory", normalize: (history, id) => this._normalizeHistory(history, id), errorLabel: "network-history" });
-		if (loaded) this._refreshAfterHistoryLoad();
+		const loaded = await this._loadHistorySeries({ entityIds: [latencyEntity, packetLossEntity], hours: this._config.history_hours, cacheProperty: "_networkQualityHistory", normalize: (history, id) => this._normalizeHistory(history, id), errorLabel: "network-history", forceRefresh });
+		if (loaded) {
+			this._refreshHistoryWindow();
+			this._refreshAfterHistoryLoad();
+		}
 	}
+
 	_refreshAfterHistoryLoad() {
-		if (this._config.layout === "standard") this._refreshInternetSection();
-		else if (this._config.layout === "single") this._refreshInternetSectionInPlace();
-		else this._render();
+		if (!this.isConnected) return;
+		if (this._config.layout === "compact") {
+			this._render();
+			return;
+		}
+		// Coalesce independent bandwidth and quality responses into one DOM update.
+		clearTimeout(this._historyRenderTimer);
+		this._historyRenderTimer = setTimeout(() => {
+			this._historyRenderTimer = null;
+			if (!this.isConnected || !this._config || this._config.layout === "compact") return;
+			if (this._config.layout === "standard") this._refreshInternetSection();
+			else if (this._config.layout === "single") this._refreshInternetSectionInPlace();
+		}, 150);
 	}
 
 	_syncInternetHistoryContent(target) {
@@ -1964,12 +2077,99 @@ class FreeboxCard extends HTMLElement {
 		const fresh = template.content.querySelector("section.panel");
 		if (!fresh) return false;
 		for (const selector of [".history-shared-toolbar", ".bandwidth-history", ".network-quality-history"]) {
-			const current = target.querySelector(selector), next = fresh.querySelector(selector);
-			if (current && next) current.replaceWith(next);
-			else if (!current && next) target.appendChild(next);
-			else if (current && !next) current.remove();
+			const current = target.querySelector(selector);
+			const next = fresh.querySelector(selector);
+			if (!current && next) {
+				target.appendChild(next);
+				continue;
+			}
+			if (current && !next) {
+				current.remove();
+				continue;
+			}
+			if (!current || !next) continue;
+			if (selector === ".history-shared-toolbar" && current.isEqualNode(next)) continue;
+			this._updateHistoryElement(current, next);
 		}
 		return true;
+	}
+
+	_updateHistoryElement(current, next) {
+		if (current.isEqualNode(next)) return;
+
+		// Keep the existing DOM identity when the chart structure is unchanged.
+		for (const attribute of [...current.attributes]) {
+			if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
+		}
+		for (const attribute of next.attributes) {
+			if (current.getAttribute(attribute.name) !== attribute.value) {
+				current.setAttribute(attribute.name, attribute.value);
+			}
+		}
+
+		const existingChildren = [...current.children];
+		const incomingChildren = [...next.children];
+		const sameStructure = existingChildren.length === incomingChildren.length &&
+			existingChildren.every((child, index) =>
+				child.tagName === incomingChildren[index].tagName &&
+				child.getAttribute("class") === incomingChildren[index].getAttribute("class")
+			);
+
+		if (!sameStructure) {
+			// A real structure change still needs the existing fallback.
+			current.replaceChildren(...incomingChildren);
+			return;
+		}
+
+		for (let index = 0; index < existingChildren.length; index++) {
+			const child = existingChildren[index];
+			const updated = incomingChildren[index];
+
+			if (child.matches(".history-hover-overlay, .quality-hover-overlay")) {
+				// These listeners capture chart bounds and must be rebound after refresh.
+				child.replaceWith(updated);
+			} else if (child.matches(".history-cursor, .quality-cursor, .history-tooltip, .quality-tooltip, .history-hover-dot, .quality-hover-dot")) {
+				if (!child.hidden) child.hidden = true;
+			} else if (child.matches(".history-zoom-controls")) {
+				if (!child.isEqualNode(updated)) child.replaceWith(updated);
+			} else if (child.localName === "svg") {
+				this._patchHistorySvg(child, updated);
+			} else if (child.children.length || updated.children.length) {
+				this._updateHistoryElement(child, updated);
+			} else {
+				for (const attribute of [...child.attributes]) {
+					if (!updated.hasAttribute(attribute.name)) child.removeAttribute(attribute.name);
+				}
+				for (const attribute of updated.attributes) {
+					if (child.getAttribute(attribute.name) !== attribute.value) {
+						child.setAttribute(attribute.name, attribute.value);
+					}
+				}
+				if (child.textContent !== updated.textContent) child.textContent = updated.textContent;
+			}
+		}
+	}
+
+	_patchHistorySvg(current, next) {
+		if (current.isEqualNode(next)) return;
+		for (const attribute of [...current.attributes]) {
+			if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
+		}
+		for (const attribute of next.attributes) {
+			if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
+		}
+		const previous = [...current.childNodes];
+		const incoming = [...next.childNodes];
+		if (previous.length !== incoming.length || previous.some((node, index) => node.nodeType !== incoming[index].nodeType || node.nodeName !== incoming[index].nodeName)) {
+			current.replaceChildren(...incoming);
+			return;
+		}
+		for (let index = 0; index < previous.length; index++) {
+			const existing = previous[index];
+			const updated = incoming[index];
+			if (existing.nodeType === Node.ELEMENT_NODE) this._patchHistorySvg(existing, updated);
+			else if (existing.nodeValue !== updated.nodeValue) existing.nodeValue = updated.nodeValue;
+		}
 	}
 
 	_refreshInternetSectionInPlace() {
