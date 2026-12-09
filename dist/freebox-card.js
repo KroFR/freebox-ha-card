@@ -8,12 +8,22 @@
 
 const CARD_VERSION = "2026.12.4";
 
-// First migration stage: confirmed translation keys for Internet entities.
-// Other discovery families retain their existing implementation.
+const FREEBOX_RATE_UNITS = Object.freeze(["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "B/s", "kB/s", "MB/s", "GB/s", "KiB/s", "MiB/s"]);
+
 const FREEBOX_DISCOVERY_RULES = Object.freeze({
-	download: { domain: "sensor", translationKey: "rate_down", deviceScope: "main", excludedKeys: ["bandwidth_down", "bandwidth_up"] },
-	upload: { domain: "sensor", translationKey: "rate_up", deviceScope: "main", excludedKeys: ["bandwidth_down", "bandwidth_up"] },
+	download: { domain: "sensor", translationKey: "rate_down", deviceScope: "main", excludedKeys: ["bandwidth_down", "bandwidth_up"], units: FREEBOX_RATE_UNITS },
+	upload: { domain: "sensor", translationKey: "rate_up", deviceScope: "main", excludedKeys: ["bandwidth_down", "bandwidth_up"], units: FREEBOX_RATE_UNITS },
 	wanStatus: { domain: "sensor", translationKey: "connection_state", deviceScope: "main", platform: "freebox" },
+	missedCalls: { domain: "sensor", translationKey: "missed", deviceScope: "main", platform: "freebox", units: ["calls"] },
+	missedCallsReset: { domain: "button", translationKey: "mark_calls_as_read", deviceScope: "main", platform: "freebox" },
+	wifi: { domain: "switch", translationKey: "wifi", deviceScope: "main", platform: "freebox" },
+	reboot: { domain: "button", deviceClass: "restart", deviceScope: "main", platform: "freebox" },
+	uptime: { domain: "sensor", translationKey: "uptime", deviceScope: "linkedUpnp", platform: "upnp", units: ["s"] },
+	hardwareTemperatures: { domain: "sensor", deviceScope: "main", deviceClass: "temperature", multiple: true },
+	hardwareFans: { domain: "sensor", deviceScope: "main", units: ["rpm"], multiple: true },
+	hardwareStorage: { domain: "sensor", deviceScope: "integration", multiple: true, match: "storage" },
+	hardwareRaid: { domain: "binary_sensor", deviceScope: "integration", multiple: true, match: "raid" },
+	trackers: { domain: "device_tracker", deviceScope: "integration", multiple: true, includeDisabled: true, includeMissingState: true },
 });
 
 /* ---------------------------------------------------------------------- */
@@ -658,6 +668,7 @@ class FreeboxCard extends HTMLElement {
 		this._historySlotTimer = null;
 		this._historySlotRetryTimer = null;
 	}
+
 	_checkHistoryRefresh() {
 		if (!this.isConnected || document.hidden || !this._hass || !this._config) {
 			return;
@@ -691,6 +702,7 @@ class FreeboxCard extends HTMLElement {
 			this._loadHardwareHistory(entries);
 		}
 	}
+
 	_refreshHistoryWindow() {
 		if (this._config.layout === "compact" || !this._sharedHistoryWindow) return;
 		const hours = this._sharedHistoryWindow.hours;
@@ -797,11 +809,13 @@ class FreeboxCard extends HTMLElement {
 			this._stableCollapsedSectionsIdentity = this._getCardPositionIdentity();
 		return `freebox-card:active-section:${deviceId}:${this._stableCollapsedSectionsIdentity}`;
 	}
+
 	_normalizeActiveSection(value) {
 		const allowed = new Set(["internet", "system", "hardware", "telephony", "devices", "debug"]);
 		const section = typeof value === "string" ? value : value?.section;
 		return allowed.has(section) ? section : "";
 	}
+
 	async _ensureActiveSectionStorage() {
 		if (!this._hass?.connection || !this._config || this._config.layout !== "single" || this._activeSectionLoading) return;
 		const key = this._getActiveSectionStorageKey();
@@ -827,6 +841,7 @@ class FreeboxCard extends HTMLElement {
 			this._activeSectionLoading = false;
 		}
 	}
+
 	async _saveActiveSection() {
 		if (!this._hass?.connection || !this._activeSectionStorageKey || !this._activeSection) return;
 		try {
@@ -860,7 +875,6 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_activateSectionVisuals(sectionKey) {
-		// Sections stay mounted. Refresh only visual helpers that need a visible width.
 		if (sectionKey === "internet") {
 			this._initializeBandwidthHistoryTooltip();
 			this._initializeBandwidthHistoryAxis();
@@ -1190,30 +1204,69 @@ class FreeboxCard extends HTMLElement {
 	}
 
 
-	_discoverEntity(ruleName) {
-		const rule = FREEBOX_DISCOVERY_RULES[ruleName];
-		const deviceId = this._getSelectedDeviceId();
-		if (!rule || !deviceId) return undefined;
+	_getDiscoveryCandidates(rule) {
+		const selectedDeviceId = this._getSelectedDeviceId();
+		if (!selectedDeviceId) return [];
+
+		let deviceIds;
+		switch (rule.deviceScope || "main") {
+			case "main":
+				deviceIds = new Set([selectedDeviceId]);
+				break;
+			case "integration":
+				deviceIds = this._getIntegrationDeviceIds();
+				break;
+			case "linkedUpnp":
+				deviceIds = new Set([this._getMatchingUpnpDeviceId()].filter(Boolean));
+				break;
+			default:
+				return [];
+		}
 
 		const registry = this._entityRegistry.length
 			? this._entityRegistry
 			: Object.values(this._hass?.entities || {});
+		return registry.filter((entry) => entry?.entity_id && deviceIds.has(entry.device_id) && (rule.includeDisabled || !entry.disabled_by));
+	}
 
-		const candidates = registry.filter((entry) => {
-			if (!entry?.entity_id || entry.device_id !== deviceId || entry.disabled_by) return false;
-			if (!entry.entity_id.startsWith(`${rule.domain}.`)) return false;
-			if (rule.platform && entry.platform !== rule.platform) return false;
-			const state = this._hass?.states?.[entry.entity_id];
-			if (!state) return false;
-			const key = String(entry.translation_key || this._hass?.entities?.[entry.entity_id]?.translation_key || "").toLowerCase();
-			if (rule.excludedKeys?.includes(key)) return false;
-			if (key !== rule.translationKey) return false;
-			if (ruleName === "wanStatus") return true;
-			const unit = String(state.attributes?.unit_of_measurement || "").trim();
-			return ["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "B/s", "kB/s", "MB/s", "GB/s", "KiB/s", "MiB/s"].includes(unit);
-		});
+	_matchesDiscoveryRule(entry, rule) {
+		if (rule.domain && !entry.entity_id.startsWith(`${rule.domain}.`)) return false;
+		if (rule.platform && entry.platform !== rule.platform) return false;
 
-		return candidates.map((entry) => entry.entity_id).sort((a, b) => a.localeCompare(b))[0];
+		const state = this._hass?.states?.[entry.entity_id];
+		if (!state && !rule.includeMissingState) return false;
+
+		const key = String(entry.translation_key || this._hass?.entities?.[entry.entity_id]?.translation_key || "").toLowerCase();
+		const deviceClass = String(state?.attributes?.device_class || "").toLowerCase();
+		const unit = String(state?.attributes?.unit_of_measurement || "").trim().toLowerCase();
+		if (rule.excludedKeys?.includes(key)) return false;
+		if (rule.translationKey && key !== rule.translationKey) return false;
+		if (rule.deviceClass && deviceClass !== rule.deviceClass) return false;
+		if (rule.units && !rule.units.includes(String(state?.attributes?.unit_of_measurement || "").trim())) return false;
+
+		if (rule.match === "storage" || rule.match === "raid") {
+			const text = [entry.translation_key, entry.entity_id, entry.name, entry.original_name, state?.attributes?.friendly_name]
+				.filter(Boolean).join(" ").toLowerCase();
+			if (rule.match === "raid") return /raid/.test(text);
+
+			const sizeStorage = state?.attributes?.state_class === "measurement" && deviceClass === "data_size" && /free|available|libre|storage|disk/.test(text);
+			const percentStorage = unit === "%" && /free.?space|espace.?libre|storage.?free|disk.?free/.test(text);
+			return sizeStorage || percentStorage;
+		}
+
+		return true;
+	}
+
+	_discoverEntities(ruleName) {
+		const rule = FREEBOX_DISCOVERY_RULES[ruleName];
+		if (!rule) return [];
+		return [...new Set(this._getDiscoveryCandidates(rule)
+			.filter((entry) => this._matchesDiscoveryRule(entry, rule))
+			.map((entry) => entry.entity_id))].sort();
+	}
+
+	_discoverEntity(ruleName) {
+		return this._discoverEntities(ruleName)[0];
 	}
 
 	_findBandwidthEntity(direction) {
@@ -1258,9 +1311,9 @@ class FreeboxCard extends HTMLElement {
 		const result = { hardwareTemperatures: [], hardwareFans: [], hardwareStorage: [], hardwareRaid: [], trackers: [] };
 		const mainCandidates = registry.filter((entry) => entry?.entity_id && entry.device_id === selectedDeviceId);
 		const integrationCandidates = registry.filter((entry) => entry?.entity_id && integrationDeviceIds.has(entry.device_id));
-		const trackerCandidates = integrationCandidates.filter((entry) => entry.entity_id.startsWith("device_tracker."));
+		const trackerIds = new Set(this._discoverEntities("trackers"));
+		const trackerCandidates = integrationCandidates.filter((entry) => trackerIds.has(entry.entity_id));
 		const activeCandidates = mainCandidates.filter((entry) => !entry.disabled_by);
-		const activeIntegrationCandidates = integrationCandidates.filter((entry) => !entry.disabled_by);
 		const assign = (key, entry) => { result[key] ??= entry.entity_id; };
 		result.trackers = trackerCandidates;
 		for (const entry of activeCandidates) {
@@ -1271,9 +1324,6 @@ class FreeboxCard extends HTMLElement {
 			const deviceClass = String(state.attributes?.device_class || "").toLowerCase();
 			const unit = String(state.attributes?.unit_of_measurement || "").trim().toLowerCase();
 			const text = [translationKey, entry.entity_id, entry.name, entry.original_name, state.attributes?.friendly_name].filter(Boolean).join(" ").toLowerCase();
-			if (domain === "device_tracker") continue;
-			if (domain === "sensor" && deviceClass === "temperature") result.hardwareTemperatures.push(entry.entity_id);
-			if (domain === "sensor" && unit === "rpm") result.hardwareFans.push(entry.entity_id);
 
 			if (domain === "sensor" && deviceClass === "duration" && unit === "s") assign("uptime", entry);
 			if (domain === "sensor" && state.attributes?.state_class === "measurement" && unit === "calls") assign("missedCalls", entry);
@@ -1281,22 +1331,17 @@ class FreeboxCard extends HTMLElement {
 			if (domain === "button" && /reboot|restart|redemarrer|redémarrer/.test(translationKey || text)) assign("reboot", entry);
 			if (domain === "button" && /mark.*calls?.*read|marquer.*appels?.*lus?/.test(translationKey || text)) assign("missedCallsReset", entry);
 		}
-		for (const entry of activeIntegrationCandidates) {
-			const state = this._hass?.states?.[entry.entity_id];
-			if (!state) continue;
-			const domain = entry.entity_id.split(".")[0];
-			const deviceClass = String(state.attributes?.device_class || "").toLowerCase();
-			const unit = String(state.attributes?.unit_of_measurement || "").trim().toLowerCase();
-			const text = [entry.translation_key, entry.entity_id, entry.name, entry.original_name, state.attributes?.friendly_name].filter(Boolean).join(" ").toLowerCase();
-			const isDataSizeStorage = domain === "sensor" && state.attributes?.state_class === "measurement" && deviceClass === "data_size" && /free|available|libre|storage|disk/.test(text);
-			const isFreeSpacePercent = domain === "sensor" && unit === "%" && /free.?space|espace.?libre|storage.?free|disk.?free/.test(text);
-			if (isDataSizeStorage || isFreeSpacePercent) result.hardwareStorage.push(entry.entity_id);
-			if (domain === "binary_sensor" && /raid/.test(text)) result.hardwareRaid.push(entry.entity_id);
+		for (const key of ["hardwareTemperatures", "hardwareFans", "hardwareStorage", "hardwareRaid"]) {
+			result[key] = this._discoverEntities(key);
+		}
+
+		// Prefer confirmed metadata while retaining the original name/unit fallbacks.
+		for (const key of ["missedCalls", "missedCallsReset", "wifi", "reboot"]) {
+			result[key] = this._discoverEntity(key) || result[key];
 		}
 		result.download = this._findBandwidthEntity("download");
 		result.upload = this._findBandwidthEntity("upload");
-		result.uptime ??= this._getMatchedUpnpUptimeEntity() || undefined;
-		for (const key of ["hardwareTemperatures", "hardwareFans", "hardwareStorage", "hardwareRaid"]) result[key] = [...new Set(result[key])].sort();
+		result.uptime ??= this._discoverEntity("uptime") || this._getMatchedUpnpUptimeEntity() || undefined;
 		this._discoveryRegistrySource = source;
 		this._discoveryDeviceId = selectedDeviceId;
 		this._discoveryResult = result;
@@ -1572,12 +1617,12 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_getScopedNetworkTrackers() {
-		const integrationDeviceIds = this._getIntegrationDeviceIds();
+		const trackerIds = new Set(this._discoverEntities("trackers"));
 		const devices = this._getDeviceRegistry();
 		const deviceById = new Map(devices.map((device) => [device.id, device]));
 		const registry = this._entityRegistry.length ? this._entityRegistry : Object.values(this._hass?.entities || {});
 		return registry
-			.filter((entity) => entity?.entity_id?.startsWith("device_tracker.") && integrationDeviceIds.has(entity.device_id))
+			.filter((entity) => trackerIds.has(entity.entity_id))
 			.map((entity) => ({ ...entity, scopedDevice: deviceById.get(entity.device_id) || null }))
 			.sort((a, b) => a.entity_id.localeCompare(b.entity_id));
 	}
@@ -1610,7 +1655,6 @@ class FreeboxCard extends HTMLElement {
 		awayNames.sort(sortNames);
 		return { stats, connectedNames, awayNames };
 	}
-
 
 	_updateLiveDom() {
 		if (!this.shadowRoot?.querySelector("ha-card")) return this._render();
@@ -1921,7 +1965,6 @@ class FreeboxCard extends HTMLElement {
 		const tolerance = Number(chart.dataset.historyTolerance) || 5 * 60 * 1000;
 		const download = this._historyHoverData?.download || [];
 		const upload = this._historyHoverData?.upload || [];
-
 		const number = new Intl.NumberFormat(this._getLanguage(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 		const formatPopupDateTime = (timestamp) => this._formatGraphDateTime(new Date(timestamp));
 		const hide = () => { tooltip.hidden = true; cursor.hidden = true; if (downloadDot) downloadDot.hidden = true; if (uploadDot) uploadDot.hidden = true; };
@@ -1960,7 +2003,6 @@ class FreeboxCard extends HTMLElement {
 		if (typeof ResizeObserver !== "undefined") { this._networkAxisObserver?.disconnect(); this._networkAxisObserver = new ResizeObserver(renderAxis); this._networkAxisObserver.observe(axis); }
 		if (!overlay || !tooltip || !cursor) return;
 		const latencySeries=this._networkQualityHoverData?.latency||[], lossSeries=this._networkQualityHoverData?.packetLoss||[];
-
 		const number=new Intl.NumberFormat(this._getLanguage(),{minimumFractionDigits:1,maximumFractionDigits:1});
 		const formatPopupDateTime=(timestamp)=>this._formatGraphDateTime(new Date(timestamp));
 		const hide=()=>{ tooltip.hidden=true; cursor.hidden=true; if(latencyDot)latencyDot.hidden=true; if(lossDot)lossDot.hidden=true; };
@@ -2077,7 +2119,6 @@ class FreeboxCard extends HTMLElement {
 		}
 		return [];
 	}
-
 
 	_normalizeHistory(history, entityId, valueNormalizer = (value) => value) {
 		const rawSeries = this._getHistorySeries(history, entityId);
@@ -2198,7 +2239,6 @@ class FreeboxCard extends HTMLElement {
 	_updateHistoryElement(current, next) {
 		if (current.isEqualNode(next)) return;
 
-		// Keep the existing DOM identity when the chart structure is unchanged.
 		for (const attribute of [...current.attributes]) {
 			if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
 		}
@@ -2304,6 +2344,7 @@ class FreeboxCard extends HTMLElement {
 		}
 		return buckets;
 	}
+
 	_groupHistoryPoints(points, start, end, duration = 300000) {
 		const visible = points.filter((point) =>
 			point.timestamp >= start && point.timestamp <= end && Number.isFinite(point.value));
@@ -3099,6 +3140,7 @@ class FreeboxCard extends HTMLElement {
 			.filter(([, value]) => value !== undefined && value !== null && value !== "")
 			.map(([key, value]) => [key, this._sanitizeDebugValue(key, value, context)]));
 	}
+
 	_debugEntityData(entity) {
 		const state = this._hass.states[entity.entity_id];
 		const personalName = this._isPersonalDebugEntity(entity);
@@ -3602,7 +3644,6 @@ class FreeboxCardEditor extends HTMLElement {
 		general: "mdi:cog-outline",
 		layout: "mdi:view-dashboard-edit-outline",
 	};
-
 
 	static _getDeepActiveElement() {
 		let active = document.activeElement;
