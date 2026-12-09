@@ -28,6 +28,8 @@ const TRANSLATIONS = {
 			name: "Freebox",
 			connected: "Connected",
 			offline: "Offline",
+			connecting: "Connecting",
+			disconnecting: "Disconnecting",
 			confirm_wifi_on: "Turn Wi-Fi on?",
 			confirm_wifi_off: "Turn Wi-Fi off?",
 			confirm_reboot_popup: "Reboot the Freebox?",
@@ -189,6 +191,8 @@ const TRANSLATIONS = {
 			name: "Freebox",
 			connected: "Connectée",
 			offline: "Hors ligne",
+			connecting: "Connexion en cours",
+			disconnecting: "Déconnexion en cours",
 			confirm_wifi_on: "Allumer le Wi-Fi ?",
 			confirm_wifi_off: "Éteindre le Wi-Fi ?",
 			confirm_reboot_popup: "Redémarrer la Freebox ?",
@@ -372,12 +376,23 @@ function isWanOnline(hass, entityId) {
 	return ONLINE_STATES.has(String(hass?.states?.[entityId]?.state || "").trim().toLowerCase());
 }
 
-function isWanStatusAvailable(hass, entityId) {
-	if (!isEntityAvailable(hass, entityId)) return false;
+function getWanStatus(hass, entityId) {
+	if (!isEntityAvailable(hass, entityId)) return null;
 	const state = hass.states[entityId];
-	if (state.attributes?.device_class !== "enum") return true;
-	// Intermediate connection states must not be reported as offline.
-	return ["up", "down"].includes(String(state.state).toLowerCase());
+	const value = String(state.state).trim().toLowerCase();
+	if (state.attributes?.device_class === "enum") {
+		const statuses = {
+			up: { label: "connected", tone: "success", icon: "mdi:check-circle" },
+			down: { label: "offline", tone: "danger", icon: "mdi:alert-circle" },
+			going_up: { label: "connecting", tone: "warning", icon: "mdi:progress-clock" },
+			going_down: { label: "disconnecting", tone: "warning", icon: "mdi:progress-clock" },
+		};
+		return statuses[value] || null;
+	}
+	const online = isWanOnline(hass, entityId);
+	return online
+		? { label: "connected", tone: "success", icon: "mdi:check-circle" }
+		: { label: "offline", tone: "danger", icon: "mdi:alert-circle" };
 }
 
 function getStorageDisplay(hass, entityId, locale = "en") {
@@ -490,6 +505,7 @@ class FreeboxCard extends HTMLElement {
 		this._hardwareHistory = { key: "", loadedAt: 0, loading: false, series: {} };
 		this._lastRenderSignature = "";
 		this._lastStructureSignature = "";
+		this._lastWanState = undefined;
 		this._rendered = false;
 		this._collapsedSections = {};
 		this._collapsedSectionsStorageKey = "";
@@ -553,7 +569,11 @@ class FreeboxCard extends HTMLElement {
 		this._lastLocalePreferences = localePreferences;
 		const structureSignature = this._getStructureSignature(hass);
 		const valueSignature = this._getRenderSignature(hass);
-		if (!this._rendered || localeChanged || structureSignature !== this._lastStructureSignature) {
+		const wanEntityId = this._resolveEntities().wanStatus;
+		const wanState = wanEntityId ? `${wanEntityId}:${hass.states?.[wanEntityId]?.state ?? ""}` : "";
+		const wanChanged = this._lastWanState !== wanState;
+		this._lastWanState = wanState;
+		if (!this._rendered || localeChanged || wanChanged || structureSignature !== this._lastStructureSignature) {
 			this._lastStructureSignature = structureSignature;
 			this._lastRenderSignature = valueSignature;
 			this._render();
@@ -2799,11 +2819,11 @@ class FreeboxCard extends HTMLElement {
 			const state = this._hass.states[id]?.state;
 			return state && !["unknown", "unavailable"].includes(state);
 		});
-		const wanOnline = isWanOnline(this._hass, e.wanStatus);
+		const wanStatus = getWanStatus(this._hass, e.wanStatus);
 		const storageEntity = (e.hardwareStorage || []).find((id) => isEntityAvailable(this._hass, id));
 		const usedSpace = storageEntity ? getStorageDisplay(this._hass, storageEntity, this._getLanguage())?.text || "" : "";
 		const status = [
-			this._config.show_system !== false && isWanStatusAvailable(this._hass, e.wanStatus) ? this._compactStatus("mdi:web", this._t("internet_status"), wanOnline ? this._t("connected") : this._t("offline"), e.wanStatus) : "",
+			this._config.show_system !== false && wanStatus ? this._compactStatus("mdi:web", this._t("internet_status"), this._t(wanStatus.label), e.wanStatus) : "",
 			this._config.show_system !== false ? this._compactStatus("mdi:clock-outline", this._t("uptime"), uptime, e.uptime) : "",
 			this._config.show_devices !== false && trackerStats?.total ? this._compactStatus("mdi:devices", this._t("devices"), String(trackerStats.home), "") : "",
 			this._config.show_storage_raid !== false && storageEntity && usedSpace ? this._compactStatus("mdi:harddisk", this._t("used_space"), usedSpace, storageEntity) : "",
@@ -2850,9 +2870,9 @@ class FreeboxCard extends HTMLElement {
 	_systemInfoSection(e, info) {
 		const wifiAvailable = isEntityAvailable(this._hass, e.wifi);
 		const rebootAvailable = isEntityAvailable(this._hass, e.reboot);
-		const wanOnline = isWanOnline(this._hass, e.wanStatus);
+		const wanStatus = getWanStatus(this._hass, e.wanStatus);
 		const details = [
-			[wanOnline ? "mdi:check-circle" : "mdi:alert-circle", "internet_status", isWanStatusAvailable(this._hass, e.wanStatus) ? (wanOnline ? this._t("connected") : this._t("offline")) : undefined, wanOnline ? "success" : "danger", false],
+			[wanStatus?.icon || "mdi:alert-circle", "internet_status", wanStatus ? this._t(wanStatus.label) : undefined, wanStatus?.tone || "", false],
 			["mdi:router-wireless", "freebox_model", this._getFreeboxModel(), "", true],
 			["mdi:memory", "hardware_version", this._getSelectedDeviceInfo().hw_version, "", true],
 			["mdi:chip", "firmware_version", info.firmware_version, "", true],
@@ -3468,6 +3488,7 @@ class FreeboxCard extends HTMLElement {
 			.detail ha-icon.danger { color:var(--error-color); }
 			.detail strong.success { color:#43a047; }
 			.detail strong.danger { color:#e53935; }
+			.detail strong.warning { color:#f59e0b; }
 			.detail > span { color:var(--secondary-text-color); font-size:13px; }
 			.detail strong { font-size:13px; }
 			.detail-copy-value { display:flex; align-items:center; justify-content:flex-end; gap:5px; min-width:0; margin:-5px -6px -5px 0; padding:5px 6px; border:0; border-radius:7px; color:var(--primary-text-color); background:transparent; font:inherit; font-size:13px; font-weight:700; text-align:right; }
