@@ -6,7 +6,7 @@
  * License: MIT
  */
 
-const CARD_VERSION = "2026.12.3";
+const CARD_VERSION = "2026.12.4";
 
 // First migration stage: confirmed translation keys for Internet entities.
 // Other discovery families retain their existing implementation.
