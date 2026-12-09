@@ -8,6 +8,14 @@
 
 const CARD_VERSION = "2026.12.3";
 
+// First migration stage: confirmed translation keys for Internet entities.
+// Other discovery families retain their existing implementation.
+const FREEBOX_DISCOVERY_RULES = Object.freeze({
+	download: { domain: "sensor", translationKey: "rate_down", deviceScope: "main", excludedKeys: ["bandwidth_down", "bandwidth_up"] },
+	upload: { domain: "sensor", translationKey: "rate_up", deviceScope: "main", excludedKeys: ["bandwidth_down", "bandwidth_up"] },
+	wanStatus: { domain: "sensor", translationKey: "connection_state", deviceScope: "main", platform: "freebox" },
+});
+
 /* ---------------------------------------------------------------------- */
 /*  Languages                                                             */
 /* ---------------------------------------------------------------------- */
@@ -1162,7 +1170,41 @@ class FreeboxCard extends HTMLElement {
 	}
 
 
+	_discoverEntity(ruleName) {
+		const rule = FREEBOX_DISCOVERY_RULES[ruleName];
+		const deviceId = this._getSelectedDeviceId();
+		if (!rule || !deviceId) return undefined;
+
+		const registry = this._entityRegistry.length
+			? this._entityRegistry
+			: Object.values(this._hass?.entities || {});
+
+		const candidates = registry.filter((entry) => {
+			if (!entry?.entity_id || entry.device_id !== deviceId || entry.disabled_by) return false;
+			if (!entry.entity_id.startsWith(`${rule.domain}.`)) return false;
+			if (rule.platform && entry.platform !== rule.platform) return false;
+			const state = this._hass?.states?.[entry.entity_id];
+			if (!state) return false;
+			const key = String(entry.translation_key || this._hass?.entities?.[entry.entity_id]?.translation_key || "").toLowerCase();
+			if (rule.excludedKeys?.includes(key)) return false;
+			if (key !== rule.translationKey) return false;
+			if (ruleName === "wanStatus") return true;
+			const unit = String(state.attributes?.unit_of_measurement || "").trim();
+			return ["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "B/s", "kB/s", "MB/s", "GB/s", "KiB/s", "MiB/s"].includes(unit);
+		});
+
+		return candidates.map((entry) => entry.entity_id).sort((a, b) => a.localeCompare(b))[0];
+	}
+
 	_findBandwidthEntity(direction) {
+		return this._discoverEntity(direction) || this._findLegacyBandwidthEntity(direction);
+	}
+
+	_findWanStatus() {
+		return this._discoverEntity("wanStatus") || this._findLegacyWanStatus();
+	}
+
+	_findLegacyBandwidthEntity(direction) {
 		const deviceId = this._getSelectedDeviceId();
 		if (!deviceId) return undefined;
 		const registry = this._entityRegistry.length ? this._entityRegistry : Object.values(this._hass?.entities || {});
@@ -1334,7 +1376,7 @@ class FreeboxCard extends HTMLElement {
 		return info?.uptime !== undefined ? this._formatUptimeStart(info.uptime) : "";
 	}
 
-	_findWanStatus() {
+	_findLegacyWanStatus() {
 		const selectedDeviceId = this._getSelectedDeviceId();
 		if (!selectedDeviceId) return undefined;
 		const linkedUpnpDeviceId = this._getMatchingUpnpDeviceId();
