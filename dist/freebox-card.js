@@ -1670,7 +1670,7 @@ class FreeboxCard extends HTMLElement {
 		element.classList.add("copied");
 		element.title = this._t("copied");
 		element.setAttribute("aria-label", this._t("copied"));
-		if (valueElement) valueElement.textContent = "✓";
+		if (valueElement) valueElement.textContent = `${this._t("copied")} ✓`;
 		element._freeboxCopyFeedbackTimer = setTimeout(() => {
 			element.classList.remove("copied");
 			if (valueElement) valueElement.textContent = previousText;
