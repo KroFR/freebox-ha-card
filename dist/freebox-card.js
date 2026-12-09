@@ -24,6 +24,7 @@ const FREEBOX_DISCOVERY_RULES = Object.freeze({
 	hardwareStorage: { domain: "sensor", deviceScope: "integration", multiple: true, match: "storage" },
 	hardwareRaid: { domain: "binary_sensor", deviceScope: "integration", multiple: true, match: "raid" },
 	trackers: { domain: "device_tracker", deviceScope: "integration", multiple: true, includeDisabled: true, includeMissingState: true },
+	networkPorts: { deviceScope: "main", platform: "freebox", multiple: true, match: "networkPorts" },
 });
 
 /* ---------------------------------------------------------------------- */
@@ -52,6 +53,11 @@ const TRANSLATIONS = {
 			temperatures: "Temperatures",
 			fans: "Fans",
 			disks: "Storage & RAID",
+			port_unknown: "Unknown",
+			port_link_speed: "Link speed",
+			network_ports: "Network ports",
+			port_received: "Received",
+			port_sent: "Sent",
 			storage: "Storage",
 			wifi: "Wi-Fi",
 			devices: "Devices",
@@ -176,6 +182,8 @@ const TRANSLATIONS = {
 			drag_section: "Drag to reorder",
 			section_options: "Section options",
 			show_storage_raid: "Show Storage & RAID",
+			unsupported_network_ports: "No network ports detected for this Freebox.",
+			show_network_ports: "Show network ports",
 			show_fans: "Show fans",
 			show_temperatures: "Show temperatures",
 			unsupported_wifi: "No Wi-Fi switch is available for this Freebox.",
@@ -218,6 +226,11 @@ const TRANSLATIONS = {
 			temperatures: "Températures",
 			fans: "Ventilateurs",
 			disks: "Stockage et RAID",
+			port_unknown: "Inconnu",
+			port_link_speed: "Vitesse du lien",
+			network_ports: "Ports réseau",
+			port_received: "Reçu",
+			port_sent: "Envoyé",
 			storage: "Stockage",
 			wifi: "Wi-Fi",
 			devices: "Appareils",
@@ -341,6 +354,8 @@ const TRANSLATIONS = {
 			drag_section: "Faire glisser pour réorganiser",
 			section_options: "Options de la section",
 			show_storage_raid: "Afficher le stockage et le RAID",
+			unsupported_network_ports: "Aucun port réseau détecté pour cette Freebox.",
+			show_network_ports: "Afficher les ports réseau",
 			show_fans: "Afficher les ventilateurs",
 			show_temperatures: "Afficher les températures",
 			unsupported_wifi: "Aucun interrupteur Wi-Fi n’est disponible pour cette Freebox.",
@@ -492,6 +507,7 @@ class FreeboxCard extends HTMLElement {
 		show_system: true,
 		show_hardware: true,
 		show_storage_raid: true,
+		show_network_ports: true,
 		show_fans: true,
 		show_temperatures: true,
 		show_telephony: true,
@@ -541,6 +557,8 @@ class FreeboxCard extends HTMLElement {
 		this._bandwidthHistory = { key: "", loadedAt: 0, loading: false, series: {} };
 		this._networkQualityHistory = { key: "", loadedAt: 0, loading: false, series: {} };
 		this._hardwareHistory = { key: "", loadedAt: 0, loading: false, series: {} };
+		this._portHistory = { key: "", loadedAt: 0, loading: false, series: {} };
+		this._portPulseTimer = null;
 		this._lastRenderSignature = "";
 		this._lastStructureSignature = "";
 		this._lastWanState = undefined;
@@ -573,7 +591,7 @@ class FreeboxCard extends HTMLElement {
 		const source = config && typeof config === "object" ? config : {};
 		const safeConfig = {};
 		const stringFields = ["name", "device_id", "layout", "latency_entity", "packet_loss_entity", "download_bandwidth", "upload_bandwidth", "history_hours", "hardware_history_hours", "admin_console_ip"];
-		const booleanFields = ["show_internet", "show_system", "show_hardware", "show_storage_raid", "show_fans", "show_temperatures", "show_telephony", "show_devices", "show_connected_tile", "show_disconnected_tile", "show_disabled_tile", "show_total_tile", "show_connected_devices_list", "show_disconnected_devices_list", "show_debug", "show_header", "show_card_background", "show_wifi_button", "show_reboot_button", "show_admin_console_button", "show_bandwidth_history", "show_network_quality_history", "show_live_metrics", "show_history_maximums", "show_history_statistics", "show_history_zoom"];
+		const booleanFields = ["show_internet", "show_system", "show_hardware", "show_storage_raid", "show_network_ports", "show_fans", "show_temperatures", "show_telephony", "show_devices", "show_connected_tile", "show_disconnected_tile", "show_disabled_tile", "show_total_tile", "show_connected_devices_list", "show_disconnected_devices_list", "show_debug", "show_header", "show_card_background", "show_wifi_button", "show_reboot_button", "show_admin_console_button", "show_bandwidth_history", "show_network_quality_history", "show_live_metrics", "show_history_maximums", "show_history_statistics", "show_history_zoom"];
 		for (const key of stringFields)
 			if (typeof source[key] === "string") safeConfig[key] = source[key].slice(0, 512);
 		for (const key of booleanFields)
@@ -637,7 +655,7 @@ class FreeboxCard extends HTMLElement {
 			layout: this._config.layout,
 			config: this._config,
 			darkMode: Boolean(hass.themes?.darkMode),
-			entities: { ...resolved, hardwareTemperatures: resolved.hardwareTemperatures, hardwareFans: resolved.hardwareFans, hardwareStorage: resolved.hardwareStorage, hardwareRaid: resolved.hardwareRaid },
+			entities: { ...resolved, hardwareTemperatures: resolved.hardwareTemperatures, hardwareFans: resolved.hardwareFans, hardwareStorage: resolved.hardwareStorage, hardwareRaid: resolved.hardwareRaid, networkPorts: this._getNetworkPorts().map((port) => [port.id, port.link, port.speed, port.rx, port.tx]) },
 			trackers,
 		});
 	}
@@ -657,6 +675,7 @@ class FreeboxCard extends HTMLElement {
 			add(value);
 		}
 		if (this._config.show_devices !== false) this._getScopedNetworkTrackers().forEach((entity) => add(entity.entity_id));
+		if (this._config.show_hardware !== false && this._config.show_network_ports !== false) this._getNetworkPorts().forEach((port) => { add(port.link); add(port.speed); add(port.rx); add(port.tx); });
 		for (const direction of ["download", "upload"]) {
 			const capacity = getFreeboxCapacity(hass, this._getSelectedDeviceId(), direction);
 			if (capacity) entityIds.add(capacity.entityId);
@@ -671,6 +690,7 @@ class FreeboxCard extends HTMLElement {
 	connectedCallback() {
 		document.addEventListener("visibilitychange", this._historyVisibilityHandler);
 		this._startHistoryRefresh();
+		this._schedulePortPulse();
 		if (this._hass && this._config) this._checkHistoryRefresh();
 	}
 
@@ -730,6 +750,7 @@ class FreeboxCard extends HTMLElement {
 			}
 		}
 		const tiles = this.shadowRoot?.querySelectorAll("[data-hardware-history-entity]");
+		if (this.shadowRoot?.querySelector(".network-port-tile .port-mini-graph")) this._loadPortHistory();
 		if (tiles?.length && expired(this._hardwareHistory)) {
 			const entries = Object.fromEntries([...tiles].map((tile) => [tile.dataset.hardwareHistoryEntity, tile.dataset.hardwareHistoryType]));
 			this._loadHardwareHistory(entries);
@@ -747,6 +768,8 @@ class FreeboxCard extends HTMLElement {
 
 	disconnectedCallback() {
 		this._stopHistoryRefresh();
+		clearTimeout(this._portPulseTimer);
+		this._portPulseTimer = null;
 		clearTimeout(this._historyRenderTimer);
 		this._historyRenderTimer = null;
 		document.removeEventListener("visibilitychange", this._historyVisibilityHandler);
@@ -1262,6 +1285,159 @@ class FreeboxCard extends HTMLElement {
 		return registry.filter((entry) => entry?.entity_id && deviceIds.has(entry.device_id) && (rule.includeDisabled || !entry.disabled_by));
 	}
 
+	_getNetworkPortIdentity(entry) {
+		const original = String(entry.original_name || entry.name || "").trim();
+		const entity = String(entry.entity_id || "");
+		const text = original || entity.replace(/^[^.]+\./, "").replace(/_/g, " ");
+		const ethernet = text.match(/\bethernet[\s_-]*(\d+)\b/i);
+		if (ethernet) return { id: `ethernet_${Number(ethernet[1])}`, label: `Ethernet ${Number(ethernet[1])}`, order: Number(ethernet[1]) };
+		if (/\bsfp[\s_-]*lan\b/i.test(text)) return { id: "sfp_lan", label: "SFP LAN", order: 1000 };
+		if (/\bfreeplug\b/i.test(text) || /freeplug/i.test(entity)) return { id: "freeplug", label: "Freeplug", order: 2000 };
+		// Other port families need a confirmed link entity before display.
+		return null;
+	}
+
+	_getNetworkPorts() {
+		const grouped = new Map();
+		const types = {
+			port_link: "link",
+			port_link_speed: "speed",
+			port_rx_rate: "rx",
+			port_tx_rate: "tx",
+		};
+		const registry = this._getDiscoveryCandidates(FREEBOX_DISCOVERY_RULES.networkPorts);
+		for (const entry of registry) {
+			if (entry.platform !== "freebox") continue;
+			const key = entry.translation_key || this._hass?.entities?.[entry.entity_id]?.translation_key;
+			const type = types[key];
+			if (!type || (type === "link" ? !entry.entity_id.startsWith("binary_sensor.") : !entry.entity_id.startsWith("sensor."))) continue;
+			const identity = this._getNetworkPortIdentity(entry);
+			if (!identity) continue;
+			if (!grouped.has(identity.id)) grouped.set(identity.id, { ...identity, link: null, speed: null, rx: null, tx: null });
+			const port = grouped.get(identity.id);
+			if (!port[type] || entry.entity_id.localeCompare(port[type]) < 0) port[type] = entry.entity_id;
+		}
+		return [...grouped.values()].filter((port) => port.link).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+	}
+
+	_getNetworkPortState(port) {
+		const state = this._hass?.states?.[port.link]?.state;
+		const connected = state === "on" ? true : state === "off" ? false : null;
+		const speedState = this._hass?.states?.[port.speed];
+		const speedBits = speedState && !["unknown", "unavailable"].includes(speedState.state)
+			? this._normalizeBandwidthToBits(speedState.state, speedState.attributes?.unit_of_measurement)
+			: null;
+		const speed = connected === true && Number.isFinite(speedBits) && speedBits > 0
+			? speedBits >= 1e9 ? `${new Intl.NumberFormat(this._getLanguage(), { maximumFractionDigits: 2 }).format(speedBits / 1e9)} Gbit/s`
+				: `${new Intl.NumberFormat(this._getLanguage(), { maximumFractionDigits: 0 }).format(speedBits / 1e6)} Mbit/s`
+			: null;
+		return { connected, speed };
+	}
+
+	_schedulePortPulse() {
+		if (this._portPulseTimer || !this.isConnected) return;
+		const pulse = () => {
+			this._portPulseTimer = null;
+			if (!this.isConnected) return;
+			const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+			if (!reducedMotion && !document.hidden && this._config?.show_network_ports !== false) {
+				for (const port of this._getNetworkPorts()) {
+					const tile = [...(this.shadowRoot?.querySelectorAll(".network-port-tile") || [])]
+						.find((element) => element.dataset.portId === port.id);
+					if (!tile || this._getNetworkPortState(port).connected !== true) continue;
+					const { rx, tx, active } = this._getPortTraffic(port);
+					if (!active) continue;
+					const intensity = Math.min(1, Math.log10(1 + Math.max(rx || 0, tx || 0)) / 9);
+					if (Math.random() > 0.15 + intensity * 0.75) continue;
+					const icon = tile.querySelector(".network-port-heading ha-icon");
+					if (!icon) continue;
+					icon.classList.add("traffic-pulse");
+					clearTimeout(icon._pulseEndTimer);
+					icon._pulseEndTimer = setTimeout(() => icon.classList.remove("traffic-pulse"), 90 + Math.random() * 190);
+				}
+			}
+			this._portPulseTimer = setTimeout(pulse, 180 + Math.random() * 620);
+		};
+		this._portPulseTimer = setTimeout(pulse, 180 + Math.random() * 620);
+	}
+
+	_getPortTraffic(port) {
+		const read = (entityId) => {
+			if (!entityId) return null;
+			const state = this._hass?.states?.[entityId];
+			if (!state || ["unknown", "unavailable"].includes(state.state)) return null;
+			const bits = this._normalizeBandwidthToBits(state.state, state.attributes?.unit_of_measurement);
+			return Number.isFinite(bits) ? bits : null;
+		};
+		const rx = read(port.rx);
+		const tx = read(port.tx);
+		return { rx, tx, active: (rx !== null && rx > 0) || (tx !== null && tx > 0) };
+	}
+
+	_portMiniGraph(port) {
+		if (this._getNetworkPortState(port).connected !== true) return "";
+		const ids = [port.rx, port.tx].filter((id) => id && this._hass?.states?.[id] && !["unknown", "unavailable"].includes(this._hass.states[id].state));
+		if (!ids.length) return "";
+		const end = Date.now();
+		const start = end - 300000;
+		const series = ids.map((id) => {
+			const points = (this._portHistory.series[id] || []).filter((point) => point.timestamp >= start && point.timestamp <= end);
+			const current = this._getPortTraffic(port);
+			const value = id === port.rx ? current.rx : current.tx;
+			if (Number.isFinite(value)) points.push({ timestamp: end, value });
+			return points;
+		});
+		const all = series.flat();
+		const maximum = Math.max(1, ...all.map((point) => point.value));
+		const path = (points) => points.length < 2 ? "" : points.map((point, index) => {
+			const x = Math.max(0, Math.min(120, (point.timestamp - start) / 300000 * 120));
+			const y = 24 - Math.min(1, point.value / maximum) * 22;
+			return `${index ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`;
+		}).join(" ");
+		const rx = port.rx ? path(series[ids.indexOf(port.rx)] || []) : "";
+		const tx = port.tx ? path(series[ids.indexOf(port.tx)] || []) : "";
+		const area = (line) => line ? `${line} L120,26 L0,26 Z` : "";
+		return `<div class="port-mini-chart"><svg class="port-mini-graph" viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true"><path class="port-rx-area" d="${area(rx)}"></path><path class="port-tx-area" d="${area(tx)}"></path><path class="port-rx-line" d="${rx}"></path><path class="port-tx-line" d="${tx}"></path></svg><div class="port-mini-legend"><span class="rx">↓ ${escapeHtml(this._t("port_received"))}</span><span class="tx">↑ ${escapeHtml(this._t("port_sent"))}</span></div></div>`;
+	}
+
+	async _loadPortHistory() {
+		if (!this.isConnected || this._config?.layout === "compact" || this._config?.show_hardware === false || this._config?.show_network_ports === false || !this._hass?.callApi) return;
+		const ids = [...new Set(this._getNetworkPorts().flatMap((port) => [port.rx, port.tx]).filter((id) => id && this._hass.states?.[id]))].sort();
+		if (!ids.length) return;
+		const key = `${this._getSelectedDeviceId()}|${ids.join("|")}`;
+		const cache = this._portHistory;
+		if (cache.loading || (cache.key === key && Date.now() - cache.loadedAt < 60000)) return;
+		const request = { key, loadedAt: cache.loadedAt, loading: true, series: cache.key === key ? cache.series : {} };
+		this._portHistory = request;
+		try {
+			const end = new Date();
+			const start = new Date(end.getTime() - 300000);
+			const query = new URLSearchParams({ filter_entity_id: ids.join(","), end_time: end.toISOString(), significant_changes_only: "0" });
+			const history = await this._hass.callApi("GET", `history/period/${start.toISOString()}?${query.toString()}`);
+			if (this._portHistory !== request) return;
+			const series = Object.fromEntries(ids.map((id) => [id, this._normalizeHistory(history, id, (value, item) => this._normalizeBandwidthToBits(value, item?.attributes?.unit_of_measurement ?? item?.a?.unit_of_measurement ?? this._hass.states[id]?.attributes?.unit_of_measurement))]));
+			this._portHistory = { key, loadedAt: Date.now(), loading: false, series };
+			this._refreshPortMiniGraphs();
+		} catch (error) {
+			if (this._portHistory === request) this._portHistory = { ...request, loading: false, loadedAt: Date.now() - 45000 };
+			console.warn("[freebox-card] Unable to load network port history", error);
+		}
+	}
+
+	_refreshPortMiniGraphs() {
+		this.shadowRoot?.querySelectorAll(".network-port-tile").forEach((tile) => {
+			const port = this._getNetworkPorts().find((item) => item.id === tile.dataset.portId);
+			if (!port) return;
+			const markup = this._portMiniGraph(port);
+			const existing = tile.querySelector(".port-mini-chart");
+			if (!markup) { existing?.remove(); return; }
+			const template = document.createElement("template");
+			template.innerHTML = markup;
+			if (existing) existing.replaceWith(template.content.firstElementChild);
+			else tile.appendChild(template.content.firstElementChild);
+		});
+	}
+
 	_matchesDiscoveryRule(entry, rule) {
 		if (rule.domain && !entry.entity_id.startsWith(`${rule.domain}.`)) return false;
 		if (rule.platform && entry.platform !== rule.platform) return false;
@@ -1707,6 +1883,30 @@ class FreeboxCard extends HTMLElement {
 			if (gauge && nextGauge) gauge.setAttribute("style", nextGauge.getAttribute("style") || "");
 		}
 
+		for (const port of this._getNetworkPorts()) {
+			const tile = [...this.shadowRoot.querySelectorAll(".network-port-tile")].find((element) => element.dataset.portId === port.id);
+			if (!tile) continue;
+			const { connected, speed } = this._getNetworkPortState(port);
+			tile.classList.toggle("connected", connected === true);
+			tile.classList.toggle("disconnected", connected === false);
+			tile.classList.toggle("unknown", connected === null);
+			tile.classList.toggle("has-traffic", connected === true && this._getPortTraffic(port).active);
+			const status = tile.querySelector(".network-port-status");
+			const value = tile.querySelector(".network-port-speed");
+			if (status) status.textContent = this._t(connected === true ? "connected" : connected === false ? "disconnected" : "unavailable");
+			if (value) value.textContent = `(${speed || (connected === true ? this._t("port_unknown") : "—")})`;
+			tile.setAttribute("aria-label", `${port.label}, ${status?.textContent || ""}, ${value?.textContent || ""}`);
+			const graph = tile.querySelector(".port-mini-chart");
+			const markup = this._portMiniGraph(port);
+			if (!markup) {
+				graph?.remove();
+			} else {
+				const template = document.createElement("template");
+				template.innerHTML = markup;
+				if (graph) graph.replaceWith(template.content.firstElementChild);
+				else tile.appendChild(template.content.firstElementChild);
+			}
+		}
 		this.shadowRoot.querySelectorAll("[data-more-info]").forEach((element) => {
 			const entityId = element.dataset.moreInfo;
 			if (!entityId || !this._hass.states[entityId]) return;
@@ -1897,6 +2097,7 @@ class FreeboxCard extends HTMLElement {
 				if (this._config.show_bandwidth_history !== false) this._loadBandwidthHistory(e.download, e.upload);
 				if (this._config.show_network_quality_history !== false) this._loadNetworkQualityHistory(e.latency, e.packetLoss);
 			}
+			if (this.shadowRoot?.querySelector(".network-port-tile .port-mini-graph")) this._loadPortHistory();
 			if (this._pendingHardwareHistory && Object.keys(this._pendingHardwareHistory).length) {
 				const pending = this._pendingHardwareHistory; this._pendingHardwareHistory = null; this._loadHardwareHistory(pending);
 			}
@@ -2986,15 +3187,30 @@ class FreeboxCard extends HTMLElement {
 		const fans = sortEntities((e.hardwareFans || []).filter((id) => isEntityAvailable(this._hass, id)));
 		const storage = sortEntities((e.hardwareStorage || []).filter((id) => isEntityAvailable(this._hass, id)));
 		const raid = sortEntities((e.hardwareRaid || []).filter((id) => isEntityAvailable(this._hass, id)));
-		if (!temperatures.length && !fans.length && !storage.length && !raid.length) return "";
+		const ports = this._config.show_network_ports !== false ? this._getNetworkPorts() : [];
+		if (!temperatures.length && !fans.length && !storage.length && !raid.length && !ports.length) return "";
 		this._pendingHardwareHistory = Object.fromEntries([...fans.map((id) => [id, "fan"]), ...temperatures.map((id) => [id, "temperature"])]);
 
 		return `<section class="panel detail-panel hardware-panel" data-section-key="hardware">
 			<div class="section-title"><ha-icon icon="mdi:memory"></ha-icon>${escapeHtml(this._t("hardware"))}</div>
+			${ports.length ? this._hardwareGroup(this._t("network_ports"), "mdi:lan", ports.map((port) => this._networkPortTile(port)).join(""), "network-ports-grid") : ""}
 			${this._config.show_storage_raid !== false && (storage.length || raid.length) ? this._hardwareGroup(this._t("disks"), "mdi:harddisk", [...storage.map((id) => this._hardwareTile(id, "storage")), ...raid.map((id) => this._hardwareTile(id, "raid"))].join("")) : ""}
 			${this._config.show_fans !== false && fans.length ? this._hardwareGroup(this._t("fans"), "mdi:fan", fans.map((id) => this._hardwareTile(id, "fan")).join("")) : ""}
 			${this._config.show_temperatures !== false && temperatures.length ? this._hardwareGroup(this._t("temperatures"), "mdi:thermometer", temperatures.map((id) => this._hardwareTile(id, "temperature")).join(""), "temperature-grid") : ""}
 		</section>`;
+	}
+
+	_networkPortTile(port) {
+		const { connected, speed } = this._getNetworkPortState(port);
+		const tone = connected === true ? "connected" : connected === false ? "disconnected" : "unknown";
+		const status = this._t(connected === true ? "connected" : connected === false ? "disconnected" : "unavailable");
+		const value = speed || (connected === true ? this._t("port_unknown") : "—");
+		const traffic = connected === true && this._getPortTraffic(port).active ? " has-traffic" : "";
+		return `<div class="hardware-tile network-port-tile ${tone}${traffic}" data-port-id="${escapeHtml(port.id)}" role="group" aria-label="${escapeHtml(`${port.label}, ${status}, ${value}`)}">
+			<div class="network-port-heading"><ha-icon icon="mdi:ethernet"></ha-icon><span class="network-port-copy"><strong>${escapeHtml(port.label)}</strong><small class="network-port-speed">(${escapeHtml(value)})</small></span></div>
+			<span class="network-port-status">${escapeHtml(status)}</span>
+			${this._portMiniGraph(port)}
+		</div>`;
 	}
 
 	_hardwareGroup(title, icon, tiles, gridClass = "") {
@@ -3523,6 +3739,33 @@ class FreeboxCard extends HTMLElement {
 			.hardware-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:8px; }
 			.hardware-grid:not(.temperature-grid):has(.hardware-tile:only-child) { grid-template-columns:max-content; }
 			.hardware-grid:not(.temperature-grid):has(.hardware-tile:only-child) .hardware-tile { width:max-content; min-width:105px; }
+			.hardware-grid.network-ports-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:6px; }
+			.hardware-grid.network-ports-grid .network-port-tile { display:flex; flex-direction:column; gap:2px; min-height:0; padding:7px 9px; border-radius:9px; }
+			.network-port-heading { display:flex; align-items:center; gap:6px; width:100%; min-width:0; }
+			.network-port-heading ha-icon { flex:0 0 16px; --mdc-icon-size:16px; color:var(--secondary-text-color); }
+			.network-port-copy { display:flex; flex-direction:column; gap:1px; flex:1; min-width:0; }
+			.hardware-grid .network-port-copy strong { overflow:visible; font-size:11px; white-space:normal; text-overflow:clip; line-height:1.15; }
+			.hardware-grid .network-port-copy small { overflow:visible; color:var(--secondary-text-color); font-size:10px; white-space:normal; text-overflow:clip; line-height:1.15; }
+			.network-port-heading::after { content:""; flex:0 0 7px; width:7px; height:7px; border-radius:50%; background:var(--secondary-text-color); }
+			.network-port-tile.connected .network-port-heading::after { background:#43a047; }
+			.network-port-tile.unknown .network-port-heading::after { background:#f59e0b; }
+			.network-port-tile .network-port-status { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+			.port-mini-chart { width:100%; min-width:0; margin-top:3px; }
+			.port-mini-graph { display:block; width:100%; height:30px; overflow:hidden; pointer-events:none; }
+			.port-mini-graph path { fill:none; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
+			.port-rx-line { stroke:#42a5f5; }
+			.port-tx-line { stroke:#66bb6a; }
+			.port-mini-graph .port-rx-area { fill:#42a5f5; opacity:.13; stroke:none; }
+			.port-mini-graph .port-tx-area { fill:#66bb6a; opacity:.10; stroke:none; }
+			.port-mini-graph .port-rx-line { stroke-width:2; }
+			.port-mini-graph .port-tx-line { stroke-width:2; stroke-dasharray:3 2; }
+			.port-mini-legend { display:flex; justify-content:flex-end; gap:8px; font-size:9px; font-weight:600; line-height:1.2; margin-top:8px; }
+			.port-mini-legend .rx { color:#42a5f5; }
+			.port-mini-legend .tx { color:#66bb6a; }
+			.network-port-tile.connected.has-traffic .network-port-heading ha-icon { color:#43a047; }
+			.network-port-heading ha-icon { transition:opacity 80ms linear; }
+			.network-port-tile.connected .network-port-heading ha-icon.traffic-pulse { opacity:.18; }
+			@media (prefers-reduced-motion:reduce) { .network-port-heading ha-icon { transition:none; } .network-port-tile.connected .network-port-heading ha-icon.traffic-pulse { opacity:1; } }
 			.hardware-grid.temperature-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
 			.hardware-grid.temperature-grid:has(.hardware-tile:only-child) { grid-template-columns:max-content; }
 			.hardware-grid.temperature-grid:has(.hardware-tile:only-child) .hardware-tile { width:max-content; min-width:105px; }
@@ -3753,7 +3996,7 @@ class FreeboxCardEditor extends HTMLElement {
 	}
 
 	_getCapabilitySupport() {
-		if (!this._hass || !this._config) return { wifi:false, reboot:false, storage_raid:false, fans:false, temperatures:false, bandwidth:false, latency:false, system_status:false, missed_calls:false };
+		if (!this._hass || !this._config) return { wifi:false, reboot:false, network_ports:false, storage_raid:false, fans:false, temperatures:false, bandwidth:false, latency:false, system_status:false, missed_calls:false };
 		const resolver = Object.create(FreeboxCard.prototype);
 		resolver._hass = this._hass;
 		resolver._config = { ...FreeboxCard.FIELD_DEFAULTS, ...this._config };
@@ -3768,6 +4011,7 @@ class FreeboxCardEditor extends HTMLElement {
 		return {
 			wifi: available(entities.wifi), reboot: available(entities.reboot),
 			storage_raid: [...(entities.hardwareStorage||[]), ...(entities.hardwareRaid||[])].some(available),
+			network_ports: resolver._getNetworkPorts().length > 0,
 			fans: (entities.hardwareFans||[]).some(available), temperatures: (entities.hardwareTemperatures||[]).some(available),
 			bandwidth: available(entities.download) || available(entities.upload),
 			latency: available(entities.latency), system_status: available(entities.wanStatus) || available(entities.uptime),
@@ -3820,7 +4064,7 @@ class FreeboxCardEditor extends HTMLElement {
 				: key === "system"
 					? `<div class="section-suboptions">${this._switchRow("show_admin_console_button", this._et("show_admin_console_button"))}<label>${escapeHtml(this._et("admin_console_ip"))}<input data-config="admin_console_ip" type="text" inputmode="decimal" autocomplete="off" placeholder="mafreebox.freebox.fr"></label>${this._switchRow("show_wifi_button", this._et("show_wifi_button"), "wifi")}${this._switchRow("show_reboot_button", this._et("show_reboot_button"), "reboot")}</div>`
 				: key === "hardware"
-					? `<div class="section-suboptions"><div class="option-group-content">${this._switchRow("show_storage_raid", this._et("show_storage_raid"), "storage_raid")}${this._switchRow("show_fans", this._et("show_fans"), "fans")}${this._switchRow("show_temperatures", this._et("show_temperatures"), "temperatures")}<label>${escapeHtml(this._et("hardware_history_hours"))}<input data-config="hardware_history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label></div></div>`
+					? `<div class="section-suboptions"><div class="option-group-content">${this._switchRow("show_network_ports", this._et("show_network_ports"), "network_ports")}${this._switchRow("show_storage_raid", this._et("show_storage_raid"), "storage_raid")}${this._switchRow("show_fans", this._et("show_fans"), "fans")}${this._switchRow("show_temperatures", this._et("show_temperatures"), "temperatures")}<label>${escapeHtml(this._et("hardware_history_hours"))}<input data-config="hardware_history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label></div></div>`
 					: key === "devices"
 						? `<div class="section-suboptions"><div class="option-group-content">${this._switchRow("show_connected_tile", this._et("show_connected_tile"))}${this._switchRow("show_disconnected_tile", this._et("show_disconnected_tile"))}${this._switchRow("show_disabled_tile", this._et("show_disabled_tile"))}${this._switchRow("show_total_tile", this._et("show_total_tile"))}${this._switchRow("show_connected_devices_list", this._et("show_connected_devices_list"))}${this._switchRow("show_disconnected_devices_list", this._et("show_disconnected_devices_list"))}</div></div>`
 						: "";
