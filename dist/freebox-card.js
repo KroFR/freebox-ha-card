@@ -364,6 +364,14 @@ function isWanOnline(hass, entityId) {
 	return ONLINE_STATES.has(String(hass?.states?.[entityId]?.state || "").trim().toLowerCase());
 }
 
+function isWanStatusAvailable(hass, entityId) {
+	if (!isEntityAvailable(hass, entityId)) return false;
+	const state = hass.states[entityId];
+	if (state.attributes?.device_class !== "enum") return true;
+	// Intermediate connection states must not be reported as offline.
+	return ["up", "down"].includes(String(state.state).toLowerCase());
+}
+
 function getStorageDisplay(hass, entityId, locale = "en") {
 	const state = hass?.states?.[entityId];
 	const raw = Number.parseFloat(state?.state);
@@ -1164,11 +1172,13 @@ class FreeboxCard extends HTMLElement {
 		const candidates = registry.filter((entry) => entry?.device_id === deviceId && !entry.disabled_by && entry.entity_id?.startsWith("sensor.")).map((entry) => {
 			const state = this._hass?.states?.[entry.entity_id];
 			if (!state) return null;
-			const key = String(entry.translation_key || "").toLowerCase();
+			const key = String(entry.translation_key || this._hass?.entities?.[entry.entity_id]?.translation_key || "").toLowerCase();
 			const text = [entry.entity_id, entry.name, entry.original_name, state.attributes?.friendly_name].filter(Boolean).join(" ").toLowerCase();
 			const unit = String(state.attributes?.unit_of_measurement || "").trim();
 			const rateUnit = ["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "B/s", "kB/s", "MB/s", "GB/s", "KiB/s", "MiB/s"].includes(unit);
 			if (!rateUnit || (key !== expectedKey && !directionPattern.test(`${key} ${text}`))) return null;
+			// Confirmed Freebox capacity keys must never feed live values or Recorder graphs.
+			if (["bandwidth_down", "bandwidth_up", "port_link_speed", "port_rx_rate", "port_tx_rate"].includes(key)) return null;
 			const explicitCapacity = /(?:^|[_\s-])(?:max|maximum|capacity|limit|capacity_down|capacity_up)(?:$|[_\s-])/.test(`${key} ${text}`);
 			if (key !== expectedKey && explicitCapacity) return null;
 			const score = key === expectedKey ? 1000 : speedPattern.test(`${key} ${text}`) ? 500 : 100;
@@ -1337,14 +1347,16 @@ class FreeboxCard extends HTMLElement {
 				const state = this._hass.states[entity.entity_id];
 				if (!state) return null;
 				const connectivity = String(state.attributes?.device_class || "").toLowerCase() === "connectivity";
-				const connectionState = entity.device_id === selectedDeviceId && entity.entity_id.startsWith("sensor.") && /(?:^|_)connection_state$/.test(entity.entity_id) && entity.platform === "freebox";
+				const connectionState = entity.device_id === selectedDeviceId && entity.entity_id.startsWith("sensor.") && entity.platform === "freebox" && (entity.translation_key === "connection_state" || /(?:^|_)connection_state$/.test(entity.entity_id));
 				if (!connectivity && !connectionState) return null;
+				// Ethernet/Freeplug/SFP links describe local ports, not the WAN connection.
+				if (!connectionState && (entity.translation_key === "port_link" || /(?:ethernet|freeplug|sfp)[_\s-].*link/.test(entity.entity_id))) return null;
 				const text = [entity.translation_key, entity.entity_id, entity.name, entity.original_name, state.attributes?.friendly_name, state.attributes?.device_class].filter(Boolean).join(" ").toLowerCase();
 				let score = 0;
 				if (entity.device_id === selectedDeviceId) score += 200;
 				else if (entity.device_id === linkedUpnpDeviceId) score += 100;
 				if (connectivity) score += 80;
-				if (connectionState) score += 100;
+				if (connectionState) score += 500;
 				if (entity.entity_id.startsWith("binary_sensor.")) score += 30;
 				if (/wan[_\s-]?status/.test(text)) score += 100;
 				if (/état du réseau étendu|etat du reseau etendu|wide area network/.test(text)) score += 90;
@@ -2749,7 +2761,7 @@ class FreeboxCard extends HTMLElement {
 		const storageEntity = (e.hardwareStorage || []).find((id) => isEntityAvailable(this._hass, id));
 		const usedSpace = storageEntity ? getStorageDisplay(this._hass, storageEntity, this._getLanguage())?.text || "" : "";
 		const status = [
-			this._config.show_system !== false && isEntityAvailable(this._hass, e.wanStatus) ? this._compactStatus("mdi:web", this._t("internet_status"), wanOnline ? this._t("connected") : this._t("offline"), e.wanStatus) : "",
+			this._config.show_system !== false && isWanStatusAvailable(this._hass, e.wanStatus) ? this._compactStatus("mdi:web", this._t("internet_status"), wanOnline ? this._t("connected") : this._t("offline"), e.wanStatus) : "",
 			this._config.show_system !== false ? this._compactStatus("mdi:clock-outline", this._t("uptime"), uptime, e.uptime) : "",
 			this._config.show_devices !== false && trackerStats?.total ? this._compactStatus("mdi:devices", this._t("devices"), String(trackerStats.home), "") : "",
 			this._config.show_storage_raid !== false && storageEntity && usedSpace ? this._compactStatus("mdi:harddisk", this._t("used_space"), usedSpace, storageEntity) : "",
@@ -2798,7 +2810,7 @@ class FreeboxCard extends HTMLElement {
 		const rebootAvailable = isEntityAvailable(this._hass, e.reboot);
 		const wanOnline = isWanOnline(this._hass, e.wanStatus);
 		const details = [
-			[wanOnline ? "mdi:check-circle" : "mdi:alert-circle", "internet_status", isEntityAvailable(this._hass, e.wanStatus) ? (wanOnline ? this._t("connected") : this._t("offline")) : undefined, wanOnline ? "success" : "danger", false],
+			[wanOnline ? "mdi:check-circle" : "mdi:alert-circle", "internet_status", isWanStatusAvailable(this._hass, e.wanStatus) ? (wanOnline ? this._t("connected") : this._t("offline")) : undefined, wanOnline ? "success" : "danger", false],
 			["mdi:router-wireless", "freebox_model", this._getFreeboxModel(), "", true],
 			["mdi:memory", "hardware_version", this._getSelectedDeviceInfo().hw_version, "", true],
 			["mdi:chip", "firmware_version", info.firmware_version, "", true],
