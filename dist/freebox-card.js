@@ -3236,7 +3236,7 @@ class FreeboxCard extends HTMLElement {
 			.system-action.wifi.active { color:#00b8e6; border-color:#00b8e6; background:rgba(0,184,230,.12); }
 			.system-action.wifi:not(.active) { color:#8a8a8a; border-color:var(--divider-color); background:rgba(128,128,128,.08); }
 			.system-action.reboot-action { color:var(--freebox-accent); }
-			.content { display:grid; gap:12px; } .single-section-content { overflow-anchor:none; } .single-section-content section.panel { contain:layout style; } .single-section-content section[hidden] { display:none !important; }
+			.content { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:12px; } .single-section-content { overflow-anchor:none; } .single-section-content section.panel { contain:layout style; } .single-section-content section[hidden] { display:none !important; }
 			.section-navigation { display:flex; gap:2px; min-width:0; overflow-x:auto; scrollbar-width:none; margin:0 0 12px; padding:0 2px 6px; border-bottom:1px solid var(--divider-color); }
 			.section-navigation::-webkit-scrollbar { display:none; }
 			.section-navigation-item { position:relative; display:flex; flex:1 0 max-content; align-items:center; justify-content:center; gap:5px; min-width:max-content; min-height:34px; padding:5px 5px 8px; overflow:hidden; border:0; border-radius:8px 8px 0 0; color:var(--secondary-text-color); background:transparent; font:inherit; font-size:11px; font-weight:600; white-space:nowrap; }
@@ -3290,7 +3290,7 @@ class FreeboxCard extends HTMLElement {
 				.compact-status-item:nth-child(n) { justify-content:stretch; }
 				.compact-status-content { width:100%; }
 			}
-			.panel { border:1px solid var(--divider-color); border-radius:16px; background:color-mix(in srgb, var(--secondary-background-color) 72%, transparent); }
+			.panel { box-sizing:border-box; min-width:0; max-width:100%; border:1px solid var(--divider-color); border-radius:16px; background:color-mix(in srgb, var(--secondary-background-color) 72%, transparent); }
 			.internet-panel, .detail-panel { padding:15px; }
 			.section-title { display:flex; align-items:center; gap:8px; margin-bottom:13px; color:var(--secondary-text-color); font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
 			.section-title ha-icon { --mdc-icon-size:18px; color:var(--freebox-accent); }
