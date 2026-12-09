@@ -130,6 +130,9 @@ const TRANSLATIONS = {
 			name: "Card name",
 			language: "Card display language",
 			download_bandwidth: "Download bandwidth (Mbit/s)",
+			capacity_detected: "Automatic: {value} Mbit/s",
+			capacity_warning: "Freebox reports {value} Mbit/s.",
+			capacity_use_detected: "Use detected value",
 			upload_bandwidth: "Upload bandwidth (Mbit/s)",
 			latency_entity: "Latency sensor",
 			packet_loss_entity: "Packet loss sensor",
@@ -292,6 +295,9 @@ const TRANSLATIONS = {
 			name: "Nom de la carte",
 			language: "Langue d’affichage de la carte",
 			download_bandwidth: "Débit descendant (Mbit/s)",
+			capacity_detected: "Automatique : {value} Mbit/s",
+			capacity_warning: "Freebox indique {value} Mbit/s.",
+			capacity_use_detected: "Utiliser la valeur détectée",
 			upload_bandwidth: "Débit montant (Mbit/s)",
 			latency_entity: "Capteur de latence",
 			packet_loss_entity: "Capteur de perte de paquets",
@@ -415,6 +421,28 @@ function getStorageDisplay(hass, entityId, locale = "en") {
 		return { usedPercent, text: `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(usedPercent)} %` };
 	}
 	return { usedPercent: null, text: `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(raw)}${unit ? ` ${unit}` : ""}` };
+}
+
+function getFreeboxCapacity(hass, deviceId, direction) {
+	if (!hass || !deviceId || !["download", "upload"].includes(direction)) return null;
+	const key = direction === "download" ? "bandwidth_down" : "bandwidth_up";
+	const candidates = Object.values(hass.entities || {})
+		.filter((entry) => entry?.device_id === deviceId && entry.platform === "freebox" && !entry.disabled_by && entry.entity_id?.startsWith("sensor.") && entry.translation_key === key)
+		.sort((a, b) => a.entity_id.localeCompare(b.entity_id));
+	for (const entry of candidates) {
+		const state = hass.states?.[entry.entity_id];
+		if (!state || ["unknown", "unavailable"].includes(state.state)) continue;
+		const value = Number(state.state);
+		const factors = {
+			"bit/s": 0.000001, "kbit/s": 0.001, "Mbit/s": 1, "Gbit/s": 1000,
+			"B/s": 0.000008, "kB/s": 0.008, "MB/s": 8, "GB/s": 8000,
+			"KiB/s": 0.008192, "MiB/s": 8.388608,
+		};
+		const factor = factors[String(state.attributes?.unit_of_measurement || "").trim()];
+		const mbit = value * factor;
+		if (Number.isFinite(mbit) && mbit > 0) return { entityId: entry.entity_id, value: mbit };
+	}
+	return null;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -605,6 +633,7 @@ class FreeboxCard extends HTMLElement {
 		const trackers = this._getScopedNetworkTrackers().map((entity) => [entity.entity_id, entity.disabled_by || null, entity.device_id || null]);
 		return JSON.stringify({
 			deviceId: this._getSelectedDeviceId(),
+			capacities: ["download", "upload"].map((direction) => getFreeboxCapacity(hass, this._getSelectedDeviceId(), direction)?.value ?? null),
 			layout: this._config.layout,
 			config: this._config,
 			darkMode: Boolean(hass.themes?.darkMode),
@@ -628,6 +657,10 @@ class FreeboxCard extends HTMLElement {
 			add(value);
 		}
 		if (this._config.show_devices !== false) this._getScopedNetworkTrackers().forEach((entity) => add(entity.entity_id));
+		for (const direction of ["download", "upload"]) {
+			const capacity = getFreeboxCapacity(hass, this._getSelectedDeviceId(), direction);
+			if (capacity) entityIds.add(capacity.entityId);
+		}
 		const states = [...entityIds].sort().map((entityId) => {
 			const state = hass.states?.[entityId];
 			return state ? [entityId, state.state, state.last_changed, state.last_updated, state.attributes?.unit_of_measurement || "", state.attributes?.ip || "", state.attributes?.mac || ""] : [entityId, null];
@@ -2056,15 +2089,18 @@ class FreeboxCard extends HTMLElement {
 		const configuredMaximum = Number.parseFloat(
 			type === "download" ? this._config?.download_bandwidth : this._config?.upload_bandwidth
 		);
+		const detectedMaximum = getFreeboxCapacity(this._hass, this._getSelectedDeviceId(), type)?.value;
 		const hasConfiguredMaximum = Number.isFinite(configuredMaximum) && configuredMaximum > 0;
-		const percent = hasConfiguredMaximum ? Math.min((speed / configuredMaximum) * 100, 100) : 0;
+		const effectiveMaximum = hasConfiguredMaximum ? configuredMaximum : detectedMaximum;
+		const hasMaximum = Number.isFinite(effectiveMaximum) && effectiveMaximum > 0;
+		const percent = hasMaximum ? Math.min((speed / effectiveMaximum) * 100, 100) : 0;
 		let color = type === "download" ? "#2196f3" : "#4caf50";
-		if (hasConfiguredMaximum && percent >= 80)
+		if (hasMaximum && percent >= 80)
 			color = "#f44336";
-		else if (hasConfiguredMaximum && percent >= 50)
+		else if (hasMaximum && percent >= 50)
 			color = "#ff9800";
-		const subtitle = hasConfiguredMaximum
-			? `${percent.toFixed(2)} % ${this._getLanguage() === "fr" ? "de" : "of"} ${configuredMaximum >= 1000 ? `${(configuredMaximum / 1000).toFixed(configuredMaximum % 1000 === 0 ? 0 : 1)} Gb/s` : `${configuredMaximum} Mbit/s`}`
+		const subtitle = hasMaximum
+			? `${percent.toFixed(2)} % ${this._getLanguage() === "fr" ? "de" : "of"} ${effectiveMaximum >= 1000 ? `${(effectiveMaximum / 1000).toFixed(effectiveMaximum % 1000 === 0 ? 0 : 1)} Gb/s` : `${effectiveMaximum} Mbit/s`}`
 			: "";
 		return this._internetMetric(entityId, type === "download" ? "mdi:arrow-down" : "mdi:arrow-up", color, this._formatSpeed(entityId), subtitle, type, percent);
 	}
@@ -3769,7 +3805,7 @@ class FreeboxCardEditor extends HTMLElement {
 						<div class="option-group-title"><ha-icon icon="mdi:gauge"></ha-icon><span>${escapeHtml(this._et("live_metrics"))}</span></div>
 						<div class="option-group-content live-options">
 							${this._switchRow("show_live_metrics", this._et("show_live_metrics"))}
-							<div class="bandwidth-limits"><label>${escapeHtml(this._et("download_bandwidth"))}<input data-config="download_bandwidth" type="number" min="0" step="1" placeholder="10000"></label><label>${escapeHtml(this._et("upload_bandwidth"))}<input data-config="upload_bandwidth" type="number" min="0" step="1" placeholder="900"></label></div>
+							<div class="bandwidth-limits"><label>${escapeHtml(this._et("download_bandwidth"))}<input data-config="download_bandwidth" type="number" min="0" step="1" placeholder="10000"><div class="capacity-feedback" data-capacity-feedback="download" aria-live="polite"></div></label><label>${escapeHtml(this._et("upload_bandwidth"))}<input data-config="upload_bandwidth" type="number" min="0" step="1" placeholder="900"><div class="capacity-feedback" data-capacity-feedback="upload" aria-live="polite"></div></label></div>
 							<div class="bandwidth-latency">${this._entitySelector("latency_entity", this._et("latency_entity"), "sensor")}${this._entitySelector("packet_loss_entity", this._et("packet_loss_entity"), "sensor")}</div>
 						</div>
 					</div>
@@ -3858,6 +3894,11 @@ class FreeboxCardEditor extends HTMLElement {
 			.bandwidth-latency, .bandwidth-latency .field { min-width:0; width:100%; }
 			.bandwidth-latency ha-entity-picker { display:block; width:100%; min-width:0; }
 			.bandwidth-limits { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+			.capacity-feedback { font-size:11px; line-height:1.4; }
+			.capacity-auto { color:var(--secondary-text-color); }
+			.capacity-warning { display:grid; gap:7px; padding:8px; border:1px solid #a77c37; border-radius:7px; color:var(--primary-text-color); background:color-mix(in srgb,#f59e0b 10%,transparent); }
+			.capacity-warning button { justify-self:start; padding:6px 8px; border:1px solid #a77c37; border-radius:6px; color:var(--primary-text-color); background:transparent; font:inherit; cursor:pointer; }
+			.capacity-warning button:focus-visible { outline:2px solid var(--primary-color); }
 			.section-suboptions .switch-row { min-height:36px; }
 			.section-suboptions label { gap:4px; }
 			.section-suboptions input { min-height:36px; }
@@ -4123,6 +4164,55 @@ class FreeboxCardEditor extends HTMLElement {
 		});
 	}
 
+	_getDetectedCapacity(direction) {
+		const selectedId = this._config?.device_id || getFreeboxDeviceIds(this._hass)[0];
+		return getFreeboxCapacity(this._hass, selectedId, direction);
+	}
+
+	_updateCapacityFeedback() {
+		for (const direction of ["download", "upload"]) {
+			const key = `${direction}_bandwidth`;
+			const input = this.querySelector(`input[data-config="${key}"]`);
+			const feedback = this.querySelector(`[data-capacity-feedback="${direction}"]`);
+			if (!input || !feedback) continue;
+			feedback.replaceChildren();
+			input.placeholder = direction === "download" ? "10000" : "900";
+			const detected = this._getDetectedCapacity(direction);
+			if (!detected) continue;
+			const formatted = new Intl.NumberFormat(this._getEditorLanguage(), { maximumFractionDigits: 3 }).format(detected.value);
+			const configured = String(this._config?.[key] ?? "").trim();
+			if (!configured) {
+				input.placeholder = formatted;
+				const text = document.createElement("span");
+				text.className = "capacity-auto";
+				text.textContent = this._et("capacity_detected").replace("{value}", formatted);
+				feedback.appendChild(text);
+				continue;
+			}
+			const custom = Number(configured);
+			if (!Number.isFinite(custom) || custom <= 0 || Math.abs(custom - detected.value) <= Math.max(0.001, detected.value * 0.000001)) continue;
+			const warning = document.createElement("div");
+			warning.className = "capacity-warning";
+			const text = document.createElement("span");
+			text.textContent = `⚠ ${this._et("capacity_warning").replace("{value}", formatted)}`;
+			const button = document.createElement("button");
+			button.type = "button";
+			button.textContent = this._et("capacity_use_detected");
+			button.addEventListener("click", () => {
+				const config = { ...this._config };
+				delete config[key];
+				this._config = config;
+				input.value = "";
+				this._updateCapacityFeedback();
+				this.dispatchEvent(new CustomEvent("config-changed", {
+					detail: { config: { ...config } }, bubbles: true, composed: true,
+				}));
+			});
+			warning.append(text, button);
+			feedback.appendChild(warning);
+		}
+	}
+
 	_updateValues() {
 		if (!this._rendered || !this._config)
 			return;
@@ -4149,6 +4239,7 @@ class FreeboxCardEditor extends HTMLElement {
 				element.value = value ?? "";
 		});
 		this._updateCapabilityOptions();
+		this._updateCapacityFeedback();
 	}
 
 	_valueChanged(event) {
@@ -4173,6 +4264,7 @@ class FreeboxCardEditor extends HTMLElement {
 			delete config[key];
 		}
 		this._config = config;
+		if (key === "download_bandwidth" || key === "upload_bandwidth" || key === "device_id") this._updateCapacityFeedback();
 		if (key === "language" || key === "layout") {
 			const openSections = this._getEditorOpenSections();
 			this._rendered = false;
