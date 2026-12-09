@@ -1389,15 +1389,37 @@ class FreeboxCard extends HTMLElement {
 		});
 		const all = series.flat();
 		const maximum = Math.max(1, ...all.map((point) => point.value));
-		const path = (points) => points.length < 2 ? "" : points.map((point, index) => {
+		const path = (points) => {
+			if (!points.length) return "";
+			const first = points[0];
+			const last = points.at(-1);
+			const extended = [
+				{ timestamp: start, value: first.value },
+				...points,
+				{ timestamp: end, value: last.value },
+			];
+			return extended.map((point, index) => {
 			const x = Math.max(0, Math.min(120, (point.timestamp - start) / 300000 * 120));
 			const y = 24 - Math.min(1, point.value / maximum) * 22;
 			return `${index ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`;
-		}).join(" ");
+			}).join(" ");
+		};
 		const rx = port.rx ? path(series[ids.indexOf(port.rx)] || []) : "";
 		const tx = port.tx ? path(series[ids.indexOf(port.tx)] || []) : "";
 		const area = (line) => line ? `${line} L120,26 L0,26 Z` : "";
-		return `<div class="port-mini-chart"><svg class="port-mini-graph" viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true"><path class="port-rx-area" d="${area(rx)}"></path><path class="port-tx-area" d="${area(tx)}"></path><path class="port-rx-line" d="${rx}"></path><path class="port-tx-line" d="${tx}"></path></svg><div class="port-mini-legend"><span class="rx">↓ ${escapeHtml(this._t("port_received"))}</span><span class="tx">↑ ${escapeHtml(this._t("port_sent"))}</span></div></div>`;
+		const traffic = this._getPortTraffic(port);
+		const formatRate = (value) => {
+			if (!Number.isFinite(value)) return "";
+			const unit = value >= 1e9 ? "Gbit/s" : value >= 1e6 ? "Mbit/s" : "kbit/s";
+			const divisor = value >= 1e9 ? 1e9 : value >= 1e6 ? 1e6 : 1e3;
+			const amount = value / divisor;
+			return `${new Intl.NumberFormat(this._getLanguage(), {
+				maximumFractionDigits: amount >= 100 ? 0 : amount >= 10 ? 1 : 2,
+			}).format(amount)} ${unit}`;
+		};
+		const rxLabel = Number.isFinite(traffic.rx) ? `<span class="rx">↓ ${escapeHtml(formatRate(traffic.rx))}</span>` : "";
+		const txLabel = Number.isFinite(traffic.tx) ? `<span class="tx">↑ ${escapeHtml(formatRate(traffic.tx))}</span>` : "";
+		return `<div class="port-mini-chart"><svg class="port-mini-graph" viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true"><path class="port-rx-area" d="${area(rx)}"></path><path class="port-tx-area" d="${area(tx)}"></path><path class="port-rx-line" d="${rx}"></path><path class="port-tx-line" d="${tx}"></path></svg><div class="port-mini-legend">${rxLabel}${txLabel}</div></div>`;
 	}
 
 	async _loadPortHistory() {
@@ -3750,7 +3772,7 @@ class FreeboxCard extends HTMLElement {
 			.network-port-tile.connected .network-port-heading::after { background:#43a047; }
 			.network-port-tile.unknown .network-port-heading::after { background:#f59e0b; }
 			.network-port-tile .network-port-status { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-			.port-mini-chart { width:100%; min-width:0; margin-top:3px; }
+			.port-mini-chart { width:calc(100% + 18px); min-width:0; margin:3px -9px 0; }
 			.port-mini-graph { display:block; width:100%; height:30px; overflow:hidden; pointer-events:none; }
 			.port-mini-graph path { fill:none; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
 			.port-rx-line { stroke:#42a5f5; }
@@ -3759,7 +3781,8 @@ class FreeboxCard extends HTMLElement {
 			.port-mini-graph .port-tx-area { fill:#66bb6a; opacity:.10; stroke:none; }
 			.port-mini-graph .port-rx-line { stroke-width:2; }
 			.port-mini-graph .port-tx-line { stroke-width:2; stroke-dasharray:3 2; }
-			.port-mini-legend { display:flex; justify-content:flex-end; gap:8px; font-size:9px; font-weight:600; line-height:1.2; margin-top:8px; }
+			.port-mini-legend { display:flex; justify-content:space-between; align-items:center; gap:4px; min-width:0; padding:0 8px; font-size:9px; font-weight:600; line-height:1.2; margin-top:8px; font-variant-numeric:tabular-nums; }
+			.port-mini-legend span { white-space:nowrap; font-size:inherit; overflow:visible; }
 			.port-mini-legend .rx { color:#42a5f5; }
 			.port-mini-legend .tx { color:#66bb6a; }
 			.network-port-tile.connected.has-traffic .network-port-heading ha-icon { color:#43a047; }
