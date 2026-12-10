@@ -1417,8 +1417,8 @@ class FreeboxCard extends HTMLElement {
 				maximumFractionDigits: amount >= 100 ? 0 : amount >= 10 ? 1 : 2,
 			}).format(amount)} ${unit}`;
 		};
-		const rxLabel = Number.isFinite(traffic.rx) ? `<span class="rx">↓ ${escapeHtml(formatRate(traffic.rx))}</span>` : "";
-		const txLabel = Number.isFinite(traffic.tx) ? `<span class="tx">↑ ${escapeHtml(formatRate(traffic.tx))}</span>` : "";
+		const rxLabel = Number.isFinite(traffic.rx) ? `<span class="rx" data-port-more-info="${escapeHtml(port.rx)}">↓ ${escapeHtml(formatRate(traffic.rx))}</span>` : "";
+		const txLabel = Number.isFinite(traffic.tx) ? `<span class="tx" data-port-more-info="${escapeHtml(port.tx)}">↑ ${escapeHtml(formatRate(traffic.tx))}</span>` : "";
 		return `<div class="port-mini-chart"><svg class="port-mini-graph" viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true"><path class="port-rx-area" d="${area(rx)}"></path><path class="port-tx-area" d="${area(tx)}"></path><path class="port-rx-line" d="${rx}"></path><path class="port-tx-line" d="${tx}"></path></svg><div class="port-mini-legend">${rxLabel}${txLabel}</div></div>`;
 	}
 
@@ -1979,6 +1979,19 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_bindInteractiveElements(root = this.shadowRoot) {
+		if (!root._portRateClickBound) {
+			root._portRateClickBound = true;
+			root.addEventListener("click", (event) => {
+				const target = event.target.closest?.("[data-port-more-info]");
+				if (!target || !root.contains(target)) return;
+				const entityId = target.dataset.portMoreInfo;
+				if (!this._isValidEntityId(entityId)) return;
+				event.stopPropagation();
+				this.dispatchEvent(new CustomEvent("hass-more-info", {
+					detail: { entityId }, bubbles: true, composed: true,
+				}));
+			});
+		}
 		root.querySelectorAll("[data-action]").forEach((element) => element.addEventListener("click", (event) => { event.stopPropagation(); this._handleClick(event); }));
 		root.querySelectorAll("[data-more-info]").forEach((element) => element.addEventListener("click", () => {
 			const entityId = element.dataset.moreInfo;
@@ -3785,6 +3798,7 @@ class FreeboxCard extends HTMLElement {
 			.port-mini-legend span { white-space:nowrap; font-size:inherit; overflow:visible; }
 			.port-mini-legend .rx { color:#42a5f5; }
 			.port-mini-legend .tx { color:#66bb6a; }
+			.port-mini-legend [data-port-more-info] { cursor:pointer; }
 			.network-port-tile.connected.has-traffic .network-port-heading ha-icon { color:#43a047; }
 			.network-port-heading ha-icon { transition:opacity 80ms linear; }
 			.network-port-tile.connected .network-port-heading ha-icon.traffic-pulse { opacity:.18; }
