@@ -26,7 +26,7 @@ A responsive Lovelace card for [Home Assistant](https://www.home-assistant.io/) 
 
 | Light Theme | Dark Theme |
 |---|---|
-| <img width="503" height="443" alt="image" src="https://github.com/user-attachments/assets/25b31074-7110-4204-90a7-734b68da3e79" /> | <img width="506" height="445" alt="image" src="https://github.com/user-attachments/assets/d783b4a2-cb6c-429d-892f-b5f258c226c9" /> |
+| <img width="503" height="754" alt="image" src="https://github.com/user-attachments/assets/ed83555a-0206-4870-a3e5-dc35bff30fd9" /> | <img width="504" height="756" alt="image" src="https://github.com/user-attachments/assets/f0ca7638-3146-40d3-a004-02e0edeaa8be" /> |
 
 ### Telephony
 
@@ -45,7 +45,7 @@ A responsive Lovelace card for [Home Assistant](https://www.home-assistant.io/) 
 - Automatic Freebox and latency sensor detection via the Ping integration
 - Download, upload, latency, packet loss, and synchronized history monitoring with period statistics and optional zoom and navigation controls
 - System information: WAN, model, hardware, firmware, network, and uptime
-- Hardware monitoring: storage, RAID, fans, and temperatures, with history mini-graphs for fans and temperatures
+- Hardware monitoring: Ethernet, SFP LAN and Freeplug ports, storage, RAID, fans, and temperatures, with mini history graphs when supported
 - Wi-Fi control, confirmed Freebox reboot, and direct Freebox OS access with an optional IP address
 - Telephony with missed call monitoring and reset
 - Connected, disconnected, and disabled device tracking with detailed lists, available names, MAC and IPv4 addresses, connection dates, individual copy actions, and CSV export
@@ -119,6 +119,27 @@ In Compact mode, sparklines use the period defined by `history_hours`. Aggregati
 
 The visual editor hides settings that have no effect in the selected mode. In Compact mode, the **Header buttons**, **Live metrics**, and **Status information** groups are collapsible. Options unsupported by the selected Freebox remain disabled with an explanatory message.
 
+## 🔌 Network port monitoring
+
+In the **Hardware** section, Freebox Card automatically detects Ethernet, SFP LAN, and Freeplug ports exposed by the Freebox integration. The number of ports depends on the Freebox model and available entities. Network ports appear before **Storage & RAID**.
+
+- The icon shows link status: green when connected, gray when disconnected, and orange when unknown. It pulses irregularly when traffic is measured, unless reduced-motion preferences are enabled.
+- The speed next to the port name is the **negotiated link speed**, not the port's theoretical maximum capacity.
+- When `port_rx_rate` and/or `port_tx_rate` sensors are available, a mini graph shows traffic history over the **last five minutes**. Live rates are automatically formatted in kbit/s, Mbit/s, or Gbit/s.
+- Click a received (↓) or sent (↑) rate to open the corresponding Home Assistant sensor details. Graphs and rates are hidden for disconnected ports.
+
+Discovery uses the `port_link`, `port_link_speed`, `port_rx_rate`, and `port_tx_rate` entities belonging to the selected Freebox. Ports without a recognized link-state sensor are not displayed. Unavailable sensors do not produce fabricated readings.
+
+Monitoring is enabled by default in **Standard** and **Single section** modes. Disable it in the visual editor with **Show network ports**, or set `show_network_ports: false`.
+
+## 📶 Automatic connection capacity detection
+
+When the Freebox integration exposes `bandwidth_down` and `bandwidth_up` entities, the card automatically uses their values as the maximum capacities for the Download and Upload gauges. Values are normalized to Mbit/s.
+
+A manually configured `download_bandwidth` or `upload_bandwidth` always takes priority. If it differs from the detected capacity, the visual editor shows a warning and offers a **Use detected value** button. Clicking it removes the custom override and restores automatic detection without saving a fixed value.
+
+If no capacity sensor is available, the card retains its existing behavior. Availability depends on the Freebox integration version.
+
 ## 📱 Device details and copying
 
 The **Connected devices** and **Disconnected devices** lists show each device's name, IPv4 address and MAC address when available, and connection date. Subtle separators distinguish individual devices.
@@ -169,7 +190,7 @@ The history settings are available under **Card layout > Bandwidth** in the visu
 
 ### Zoom and navigation
 
-Set `enable_history_zoom: true` to enable synchronized zoom and navigation for both history charts. The feature is disabled by default to preserve the classic chart behavior.
+Set `show_history_zoom: true` to enable synchronized zoom and navigation for both history charts. The feature is disabled by default to preserve the classic chart behavior.
 
 When enabled:
 
@@ -209,8 +230,8 @@ The **System** section provides a button that opens the Freebox OS administratio
 | `layout` | string | no | `standard` | Display mode: `standard`, `single`, or `compact` |
 | `latency_entity` | string | no | auto-detected | Latency sensor. If not configured, the card automatically selects the first Ping integration sensor containing `average` or `moyen` in its name |
 | `packet_loss_entity` | string | no | auto-detected | Packet Loss sensor used by the Network Quality history chart |
-| `download_bandwidth` | number | no | — | Maximum download bandwidth in Mbit/s, used to calculate the gauge percentage |
-| `upload_bandwidth` | number | no | — | Maximum upload bandwidth in Mbit/s, used to calculate the gauge percentage |
+| `download_bandwidth` | number | no | auto if available | Custom download capacity in Mbit/s, overriding the `bandwidth_down` sensor |
+| `upload_bandwidth` | number | no | auto if available | Custom upload capacity in Mbit/s, overriding the `bandwidth_up` sensor |
 | `show_live_metrics` | boolean | no | `true` | Show real-time bandwidth metrics; controls Download and Upload in Compact mode |
 | `show_bandwidth_history` | boolean | no | `true` | Show the bandwidth history chart |
 | `show_network_quality_history` | boolean | no | `true` | Show latency and packet loss history; controls the Latency tile in Compact mode |
@@ -224,7 +245,8 @@ The **System** section provides a button that opens the Freebox OS administratio
 | `show_system` | boolean | no | `true` | Show system information; controls Internet status and uptime in Compact mode |
 | `show_admin_console_button` | boolean | no | `true` | Show the Freebox OS button in the System section or the Compact action area |
 | `admin_console_ip` | string | no | — | Optional IPv4 address used to access Freebox OS when `mafreebox.freebox.fr` is unavailable |
-| `show_hardware` | boolean | no | `true` | Show storage, RAID, fans, and temperatures |
+| `show_hardware` | boolean | no | `true` | Show network ports, storage, RAID, fans, and temperatures |
+| `show_network_ports` | boolean | no | `true` | Show detected network ports in Hardware (Standard and Single section modes) |
 | `show_telephony` | boolean | no | `true` | Show Telephony information; controls missed calls in Compact mode |
 | `show_devices` | boolean | no | `true` | Show device tracker statistics and lists; controls the device count in Compact mode |
 | `show_debug` | boolean | no | `false` | Show diagnostic information and export actions |
