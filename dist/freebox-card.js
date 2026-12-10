@@ -3765,12 +3765,12 @@ class FreeboxCard extends HTMLElement {
 			.hardware-grid.network-ports-grid .network-port-tile { display:flex; flex-direction:column; gap:2px; min-height:0; padding:7px 9px; border-radius:9px; }
 			.network-port-heading { display:flex; align-items:center; gap:6px; width:100%; min-width:0; }
 			.network-port-heading ha-icon { flex:0 0 16px; --mdc-icon-size:16px; color:var(--secondary-text-color); }
-			.network-port-copy { display:flex; flex-direction:column; gap:1px; flex:1; min-width:0; }
+			.network-port-copy { display:flex; flex-direction:row; align-items:baseline; flex-wrap:wrap; column-gap:4px; row-gap:0; flex:1; min-width:0; }
 			.hardware-grid .network-port-copy strong { overflow:visible; font-size:11px; white-space:normal; text-overflow:clip; line-height:1.15; }
-			.hardware-grid .network-port-copy small { overflow:visible; color:var(--secondary-text-color); font-size:10px; white-space:normal; text-overflow:clip; line-height:1.15; }
-			.network-port-heading::after { content:""; flex:0 0 7px; width:7px; height:7px; border-radius:50%; background:var(--secondary-text-color); }
-			.network-port-tile.connected .network-port-heading::after { background:#43a047; }
-			.network-port-tile.unknown .network-port-heading::after { background:#f59e0b; }
+			.hardware-grid .network-port-copy small { overflow:visible; color:var(--secondary-text-color); font-size:9px; white-space:nowrap; text-overflow:clip; line-height:1.15; }
+			.network-port-tile.connected .network-port-heading ha-icon { color:#43a047; }
+			.network-port-tile.disconnected .network-port-heading ha-icon { color:var(--secondary-text-color); }
+			.network-port-tile.unknown .network-port-heading ha-icon { color:#f59e0b; }
 			.network-port-tile .network-port-status { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 			.port-mini-chart { width:calc(100% + 18px); min-width:0; margin:3px -9px 0; }
 			.port-mini-graph { display:block; width:100%; height:30px; overflow:hidden; pointer-events:none; }
