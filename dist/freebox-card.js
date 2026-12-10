@@ -3819,8 +3819,8 @@ class FreeboxCard extends HTMLElement {
 			.hardware-mini-copy small { grid-column:2; grid-row:1; align-self:start; overflow:hidden; color:var(--secondary-text-color); font-size:9px; line-height:1.1; text-overflow:ellipsis; white-space:nowrap; }
 			.hardware-mini-copy strong { grid-column:2; grid-row:2; align-self:start; overflow:hidden; color:var(--primary-text-color); font-family:inherit; font-size:14px; font-weight:700; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
 			.hardware-tile.raid-status { display:grid; grid-template-columns:32px minmax(0,1fr); grid-template-rows:auto; align-items:center; gap:8px; min-height:44px; border-color:var(--divider-color); background:var(--card-background-color); }
-			.raid-marker { display:flex; align-items:center; justify-content:center; width:32px; height:32px; color:var(--raid-color); }
-			.raid-marker ha-icon { --mdc-icon-size:21px; }
+			.hardware-tile.raid-status .raid-marker { display:flex; align-items:center; justify-content:center; width:32px; height:32px; color:#00bcd4; }
+			.hardware-tile.raid-status .raid-marker ha-icon { --mdc-icon-size:21px; color:inherit; }
 			.raid-copy { display:grid; min-width:0; gap:1px; }
 			.raid-copy small { color:var(--secondary-text-color); font-size:9px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; }
 			.raid-copy strong { color:var(--raid-color); font-size:13px; }
