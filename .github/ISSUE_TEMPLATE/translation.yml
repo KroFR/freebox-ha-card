@@ -1,0 +1,87 @@
+name: "🌍 Translation"
+description: "Request a language or improve Freebox Card translations."
+title: "[Translation]: "
+labels: ["translation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping with Freebox Card translations. Search existing issues first. Use lowercase BCP 47 language tags with hyphens, such as `pt-br` or `zh-hans`.
+  - type: dropdown
+    id: request-type
+    attributes:
+      label: Request type
+      options:
+        - Request a new language
+        - Report an incorrect translation
+        - Suggest better wording
+    validations:
+      required: true
+  - type: input
+    id: language
+    attributes:
+      label: Language and code
+      placeholder: "e.g. German (de), Brazilian Portuguese (pt-br)"
+    validations:
+      required: true
+  - type: input
+    id: card-version
+    attributes:
+      label: Freebox Card version (if applicable)
+      placeholder: "e.g. 2026.12.4"
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Translation area
+      options:
+        - Card display
+        - Visual editor
+        - Both
+        - New language request
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: Affected label or translation key (if applicable)
+      placeholder: "e.g. card.bandwidth_history"
+    validations:
+      required: false
+  - type: textarea
+    id: current
+    attributes:
+      label: Current text (if applicable)
+    validations:
+      required: false
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested translation or language request
+      description: Provide the proposed wording, or explain the language request.
+    validations:
+      required: true
+  - type: textarea
+    id: explanation
+    attributes:
+      label: Linguistic context or references (optional)
+    validations:
+      required: false
+  - type: dropdown
+    id: native
+    attributes:
+      label: Are you a native speaker of this language?
+      options:
+        - "Yes"
+        - "No"
+        - Prefer not to say
+    validations:
+      required: false
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution (optional)
+      options:
+        - label: I am willing to help review or improve the translation.
+          required: false
