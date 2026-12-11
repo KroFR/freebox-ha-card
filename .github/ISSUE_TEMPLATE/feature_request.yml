@@ -1,0 +1,59 @@
+name: "💡 Feature Request"
+description: "Suggest an improvement to Freebox Card."
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement. Search existing issues first, and describe the use case rather than only the proposed implementation.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature area
+      options:
+        - Freebox model / entity compatibility
+        - Bandwidth / network quality / history
+        - Internet and system information
+        - Hardware / network ports / storage
+        - Device trackers
+        - Telephony
+        - Wi-Fi / reboot / Freebox OS actions
+        - Layout / appearance / accessibility
+        - Card editor / configuration
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Freebox model (if relevant)
+      placeholder: "e.g. Freebox Pop"
+    validations:
+      required: false
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to accomplish, and what is missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe how the new feature should work.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds (optional)
+    validations:
+      required: false
+  - type: textarea
+    id: examples
+    attributes:
+      label: Examples, screenshots, or references (optional)
+    validations:
+      required: false
