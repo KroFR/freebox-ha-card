@@ -75,7 +75,6 @@ body:
       options:
         - "Yes"
         - "No"
-        - Prefer not to say
     validations:
       required: false
   - type: checkboxes
