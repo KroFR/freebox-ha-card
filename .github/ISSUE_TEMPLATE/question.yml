@@ -1,0 +1,65 @@
+name: "❓ Question / Help"
+description: "Ask for help using or configuring Freebox Card."
+title: "[Question]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the README and existing issues first. For reproducible problems, use the Bug Report form. Freebox Card uses the official Home Assistant Freebox integration.
+  - type: dropdown
+    id: topic
+    attributes:
+      label: Topic
+      options:
+        - Installation / HACS
+        - Freebox integration / device detection
+        - Card editor / configuration
+        - Bandwidth / history / latency
+        - Hardware / network ports / storage
+        - Device trackers / telephony
+        - Layout / appearance
+        - Wi-Fi / reboot / Freebox OS actions
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Freebox model (if relevant)
+      placeholder: "e.g. Freebox Delta"
+    validations:
+      required: false
+  - type: input
+    id: card-version
+    attributes:
+      label: Freebox Card version (if relevant)
+      placeholder: "e.g. 2026.12.4"
+    validations:
+      required: false
+  - type: input
+    id: ha-version
+    attributes:
+      label: Home Assistant version (if relevant)
+    validations:
+      required: false
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: Explain what you are trying to achieve and where you need help.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried? (optional)
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context (optional)
+      description: Attach screenshots or configuration snippets after removing private information.
+    validations:
+      required: false
