@@ -37,16 +37,6 @@ body:
     validations:
       required: false
   - type: dropdown
-    id: integration
-    attributes:
-      label: Freebox integration
-      options:
-        - Official Home Assistant Freebox integration
-        - Other / modified integration
-        - Not sure
-    validations:
-      required: true
-  - type: dropdown
     id: environment
     attributes:
       label: Where does the issue occur?
