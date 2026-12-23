@@ -44,8 +44,8 @@ A responsive Lovelace card for [Home Assistant](https://www.home-assistant.io/) 
 
 - Automatic Freebox and latency sensor detection via the Ping integration
 - Download, upload, latency, packet loss, and synchronized history monitoring with period statistics and optional zoom and navigation controls
-- System information: WAN, model, hardware, firmware, network, and uptime
-- Hardware monitoring: Ethernet, SFP LAN and Freeplug ports, storage, RAID, fans, and temperatures, with mini history graphs when supported
+- System information: WAN, model, hardware, firmware, network, uptime, and Wi-Fi repeater status
+- Hardware monitoring: Ethernet, SFP LAN and Freeplug ports, Wi-Fi repeaters, storage, RAID, fans, and temperatures, with mini history graphs when supported
 - Wi-Fi control, confirmed Freebox reboot, and direct Freebox OS access with an optional IP address
 - Telephony with missed call monitoring and reset
 - Connected, disconnected, and disabled device tracking with detailed lists, available names, MAC and IPv4 addresses, connection dates, individual copy actions, and CSV export
@@ -118,39 +118,6 @@ The card provides three modes, selectable with `layout` or from the visual edito
 In Compact mode, sparklines use the period defined by `history_hours`. Aggregation adapts to the selected duration to preserve readability. The status summary automatically changes from three to two, then one column based on the card’s actual width.
 
 The visual editor hides settings that have no effect in the selected mode. In Compact mode, the **Header buttons**, **Live metrics**, and **Status information** groups are collapsible. Options unsupported by the selected Freebox remain disabled with an explanatory message.
-
-## 🔌 Network port monitoring
-
-In the **Hardware** section, Freebox Card automatically detects Ethernet, SFP LAN, and Freeplug ports exposed by the Freebox integration. The number of ports depends on the Freebox model and available entities. Network ports appear before **Storage & RAID**.
-
-- The icon shows link status: green when connected, gray when disconnected, and orange when unknown. It pulses irregularly when traffic is measured, unless reduced-motion preferences are enabled.
-- The speed next to the port name is the **negotiated link speed**, not the port's theoretical maximum capacity.
-- When `port_rx_rate` and/or `port_tx_rate` sensors are available, a mini graph shows traffic history over the **last five minutes**. Live rates are automatically formatted in kbit/s, Mbit/s, or Gbit/s.
-- Click a received (↓) or sent (↑) rate to open the corresponding Home Assistant sensor details. Graphs and rates are hidden for disconnected ports.
-
-Discovery uses the `port_link`, `port_link_speed`, `port_rx_rate`, and `port_tx_rate` entities belonging to the selected Freebox. Ports without a recognized link-state sensor are not displayed. Unavailable sensors do not produce fabricated readings.
-
-Monitoring is enabled by default in **Standard** and **Single section** modes. Disable it in the visual editor with **Show network ports**, or set `show_network_ports: false`.
-
-## 📶 Automatic connection capacity detection
-
-When the Freebox integration exposes `bandwidth_down` and `bandwidth_up` entities, the card automatically uses their values as the maximum capacities for the Download and Upload gauges. Values are normalized to Mbit/s.
-
-A manually configured `download_bandwidth` or `upload_bandwidth` always takes priority. If it differs from the detected capacity, the visual editor shows a warning and offers a **Use detected value** button. Clicking it removes the custom override and restores automatic detection without saving a fixed value.
-
-If no capacity sensor is available, the card retains its existing behavior. Availability depends on the Freebox integration version.
-
-## 📱 Device details and copying
-
-The **Connected devices** and **Disconnected devices** lists show each device's name, IPv4 address and MAC address when available, and connection date. Subtle separators distinguish individual devices.
-
-The IP address comes from the Freebox integration's `device_tracker` `ip` attribute. When available, it may contain the last known IPv4 address of a disconnected device. If the integration does not expose an IP, the field is omitted. Displaying these details requires no additional Freebox API requests.
-
-## 📤 Device CSV export
-
-In the **Devices** section, the save icon exports the connected and disconnected device lists separately as CSV files.
-
-The file uses a semicolon as the delimiter and contains the **device**, **date**, **time**, **MAC**, and **IP** columns. Dates and times follow the Home Assistant user preferences. For connected devices, the date indicates the start of the current connection. For disconnected devices, it indicates the last reachable time reported by the Freebox. MAC and IP cells remain empty when those values are unavailable.
 
 ## 📶 Wi-Fi and reboot controls
 
@@ -245,8 +212,9 @@ The **System** section provides a button that opens the Freebox OS administratio
 | `show_system` | boolean | no | `true` | Show system information; controls Internet status and uptime in Compact mode |
 | `show_admin_console_button` | boolean | no | `true` | Show the Freebox OS button in the System section or the Compact action area |
 | `admin_console_ip` | string | no | — | Optional IPv4 address used to access Freebox OS when `mafreebox.freebox.fr` is unavailable |
-| `show_hardware` | boolean | no | `true` | Show network ports, storage, RAID, fans, and temperatures |
+| `show_hardware` | boolean | no | `true` | Show network ports, Wi-Fi repeaters, storage, RAID, fans, and temperatures |
 | `show_network_ports` | boolean | no | `true` | Show detected network ports in Hardware (Standard and Single section modes) |
+| `show_wifi_repeaters` | boolean | no | `true` | Show Wi-Fi repeater tiles in Hardware without affecting the automatic System counter |
 | `show_telephony` | boolean | no | `true` | Show Telephony information; controls missed calls in Compact mode |
 | `show_devices` | boolean | no | `true` | Show device tracker statistics and lists; controls the device count in Compact mode |
 | `show_debug` | boolean | no | `false` | Show diagnostic information and export actions |
