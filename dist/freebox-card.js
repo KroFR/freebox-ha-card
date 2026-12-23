@@ -839,6 +839,7 @@ class FreeboxCard extends HTMLElement {
 		const allowed = new Set([
 			"internet", "system", "hardware", "telephony", "devices", "debug",
 			"tracker_connected_open", "tracker_away_open",
+			"hardware_network_ports", "hardware_wifi_repeaters", "hardware_storage_raid", "hardware_fans", "hardware_temperatures",
 		]);
 		return Object.fromEntries(Object.entries(source).filter(([key, collapsed]) => allowed.has(key) && typeof collapsed === "boolean"));
 	}
@@ -2080,11 +2081,17 @@ class FreeboxCard extends HTMLElement {
 			this._applyCollapsedSections();
 			this._saveCollapsedSections();
 		}
+		if (this._collapsedSections.hardware_wifi_repeaters === true) {
+			this._collapsedSections = { ...this._collapsedSections, hardware_wifi_repeaters: false };
+			this._applyCollapsedSections();
+			this._saveCollapsedSections();
+		}
 		requestAnimationFrame(() => {
 			const grid = section.querySelector(".repeaters-grid");
 			grid?.closest(".hardware-group")?.scrollIntoView({ behavior: "smooth", block: "start" });
 		});
 	}
+
 	_bindInteractiveElements(root = this.shadowRoot) {
 		if (!root._portRateClickBound) {
 			root._portRateClickBound = true;
@@ -2099,6 +2106,14 @@ class FreeboxCard extends HTMLElement {
 				}));
 			});
 		}
+		root.querySelectorAll("[data-hardware-group-toggle]").forEach((button) => {
+			button.addEventListener("click", () => {
+				const key = `hardware_${button.dataset.hardwareGroupToggle}`;
+				this._collapsedSections = { ...this._collapsedSections, [key]: this._collapsedSections[key] !== true };
+				this._applyCollapsedSections();
+				this._saveCollapsedSections();
+			});
+		});
 		root.querySelectorAll("[data-repeaters-navigation]").forEach((element) => {
 			const navigate = () => this._navigateToRepeaters();
 			element.addEventListener("click", navigate);
@@ -2121,6 +2136,15 @@ class FreeboxCard extends HTMLElement {
 	}
 
 	_applyCollapsedSections() {
+		this.shadowRoot.querySelectorAll("[data-hardware-group]").forEach((group) => {
+			const collapsed = this._collapsedSections[`hardware_${group.dataset.hardwareGroup}`] === true;
+			group.classList.toggle("hardware-group-collapsed", collapsed);
+			const title = group.querySelector("[data-hardware-group-toggle]");
+			if (!title) return;
+			title.setAttribute("aria-expanded", String(!collapsed));
+			title.setAttribute("aria-label", `${this._t(collapsed ? "expand_section" : "collapse_section")}: ${title.querySelector("span")?.textContent || ""}`);
+			title.querySelector(".hardware-group-chevron")?.setAttribute("icon", `mdi:chevron-${collapsed ? "right" : "up"}`);
+		});
 		this.shadowRoot.querySelectorAll("details[data-tracker-list]").forEach((element) => {
 			const key = `tracker_${element.dataset.trackerList}_open`;
 			const open = this._collapsedSections[key] === true;
@@ -2199,6 +2223,7 @@ class FreeboxCard extends HTMLElement {
 			</ha-card>`;
 		this._lastTrackerDisplaySignature = this._trackerDisplaySignature();
 		this._bindInteractiveElements();
+		this._applyCollapsedSections();
 		this.shadowRoot.querySelectorAll("details[data-debug-group]").forEach((element) => {
 			element.addEventListener("toggle", () => {
 				this._debugGroupsOpen[element.dataset.debugGroup] = element.open;
@@ -3349,11 +3374,11 @@ class FreeboxCard extends HTMLElement {
 
 		return `<section class="panel detail-panel hardware-panel" data-section-key="hardware">
 			<div class="section-title"><ha-icon icon="mdi:memory"></ha-icon>${escapeHtml(this._t("hardware"))}</div>
-			${ports.length ? this._hardwareGroup(this._t("network_ports"), "mdi:lan", ports.map((port) => this._networkPortTile(port)).join(""), "network-ports-grid") : ""}
-			${repeaters.length ? this._hardwareGroup(this._t("wifi_repeaters"), "mdi:wifi-marker", repeaters.map((repeater) => this._repeaterTile(repeater)).join(""), "repeaters-grid") : ""}
-			${this._config.show_storage_raid !== false && (storage.length || raid.length) ? this._hardwareGroup(this._t("disks"), "mdi:harddisk", [...storage.map((id) => this._hardwareTile(id, "storage")), ...raid.map((id) => this._hardwareTile(id, "raid"))].join("")) : ""}
-			${this._config.show_fans !== false && fans.length ? this._hardwareGroup(this._t("fans"), "mdi:fan", fans.map((id) => this._hardwareTile(id, "fan")).join("")) : ""}
-			${this._config.show_temperatures !== false && temperatures.length ? this._hardwareGroup(this._t("temperatures"), "mdi:thermometer", temperatures.map((id) => this._hardwareTile(id, "temperature")).join(""), "temperature-grid") : ""}
+			${ports.length ? this._hardwareGroup(this._t("network_ports"), "mdi:lan", ports.map((port) => this._networkPortTile(port)).join(""), "network-ports-grid", "network_ports") : ""}
+			${repeaters.length ? this._hardwareGroup(this._t("wifi_repeaters"), "mdi:wifi-marker", repeaters.map((repeater) => this._repeaterTile(repeater)).join(""), "repeaters-grid", "wifi_repeaters") : ""}
+			${this._config.show_storage_raid !== false && (storage.length || raid.length) ? this._hardwareGroup(this._t("disks"), "mdi:harddisk", [...storage.map((id) => this._hardwareTile(id, "storage")), ...raid.map((id) => this._hardwareTile(id, "raid"))].join(""), "", "storage_raid") : ""}
+			${this._config.show_fans !== false && fans.length ? this._hardwareGroup(this._t("fans"), "mdi:fan", fans.map((id) => this._hardwareTile(id, "fan")).join(""), "", "fans") : ""}
+			${this._config.show_temperatures !== false && temperatures.length ? this._hardwareGroup(this._t("temperatures"), "mdi:thermometer", temperatures.map((id) => this._hardwareTile(id, "temperature")).join(""), "temperature-grid", "temperatures") : ""}
 		</section>`;
 	}
 
@@ -3370,8 +3395,10 @@ class FreeboxCard extends HTMLElement {
 		</div>`;
 	}
 
-	_hardwareGroup(title, icon, tiles, gridClass = "") {
-		return `<div class="hardware-group"><div class="hardware-group-title"><ha-icon icon="${escapeHtml(this._safeIcon(icon))}"></ha-icon>${escapeHtml(title)}</div><div class="hardware-grid ${escapeHtml(gridClass)}">${tiles}</div></div>`;
+	_hardwareGroup(title, icon, tiles, gridClass = "", groupKey = "") {
+		const key = `hardware_${groupKey}`;
+		const collapsed = this._collapsedSections[key] === true;
+		return `<div class="hardware-group${collapsed ? " hardware-group-collapsed" : ""}" data-hardware-group="${escapeHtml(groupKey)}"><button type="button" class="hardware-group-title" data-hardware-group-toggle="${escapeHtml(groupKey)}" aria-expanded="${!collapsed}" aria-label="${escapeHtml(this._t(collapsed ? "expand_section" : "collapse_section"))}: ${escapeHtml(title)}"><ha-icon icon="${escapeHtml(this._safeIcon(icon))}"></ha-icon><span>${escapeHtml(title)}</span><ha-icon class="hardware-group-chevron" icon="mdi:chevron-${collapsed ? "right" : "up"}"></ha-icon></button><div class="hardware-grid ${escapeHtml(gridClass)}">${tiles}</div></div>`;
 	}
 
 	_hardwareTile(entityId, type) {
@@ -3893,6 +3920,10 @@ class FreeboxCard extends HTMLElement {
 			.hardware-group + .hardware-group { margin-top:14px; padding-top:12px; border-top:1px solid var(--divider-color); }
 			.hardware-group-title { display:flex; align-items:center; gap:6px; margin-bottom:8px; color:var(--secondary-text-color); font-size:10px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
 			.hardware-group-title ha-icon { --mdc-icon-size:15px; color:var(--freebox-accent); }
+			.hardware-group-title[data-hardware-group-toggle] { width:100%; padding:0; border:0; background:transparent; font-family:inherit; text-align:left; cursor:pointer; touch-action:manipulation; }
+			.hardware-group-title .hardware-group-chevron { margin-left:auto; --mdc-icon-size:18px; color:var(--secondary-text-color); }
+			.hardware-group-collapsed > .hardware-grid { display:none; }
+			.hardware-group-collapsed > .hardware-group-title { margin-bottom:0; }
 			.hardware-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:8px; }
 			.hardware-grid:not(.temperature-grid):has(.hardware-tile:only-child) { grid-template-columns:max-content; }
 			.hardware-grid:not(.temperature-grid):has(.hardware-tile:only-child) .hardware-tile { width:max-content; min-width:105px; }
