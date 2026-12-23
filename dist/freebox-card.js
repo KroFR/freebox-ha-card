@@ -56,6 +56,11 @@ const TRANSLATIONS = {
 			port_unknown: "Unknown",
 			port_link_speed: "Link speed",
 			network_ports: "Network ports",
+			wifi_repeaters: "Wi-Fi repeaters",
+			repeater_connected: "Connected",
+			repeater_disconnected: "Disconnected",
+			repeater_unknown: "Unknown",
+			repeater_last_connection: "Last connection",
 			port_received: "Received",
 			port_sent: "Sent",
 			storage: "Storage",
@@ -184,6 +189,7 @@ const TRANSLATIONS = {
 			show_storage_raid: "Show Storage & RAID",
 			unsupported_network_ports: "No network ports detected for this Freebox.",
 			show_network_ports: "Show network ports",
+			show_wifi_repeaters: "Show Wi-Fi repeaters",
 			show_fans: "Show fans",
 			show_temperatures: "Show temperatures",
 			unsupported_wifi: "No Wi-Fi switch is available for this Freebox.",
@@ -229,6 +235,11 @@ const TRANSLATIONS = {
 			port_unknown: "Inconnu",
 			port_link_speed: "Vitesse du lien",
 			network_ports: "Ports réseau",
+			wifi_repeaters: "Répéteurs Wi-Fi",
+			repeater_connected: "Connecté",
+			repeater_disconnected: "Déconnecté",
+			repeater_unknown: "Inconnu",
+			repeater_last_connection: "Dernière connexion",
 			port_received: "Reçu",
 			port_sent: "Envoyé",
 			storage: "Stockage",
@@ -356,6 +367,7 @@ const TRANSLATIONS = {
 			show_storage_raid: "Afficher le stockage et le RAID",
 			unsupported_network_ports: "Aucun port réseau détecté pour cette Freebox.",
 			show_network_ports: "Afficher les ports réseau",
+			show_wifi_repeaters: "Afficher les répéteurs Wi-Fi",
 			show_fans: "Afficher les ventilateurs",
 			show_temperatures: "Afficher les températures",
 			unsupported_wifi: "Aucun interrupteur Wi-Fi n’est disponible pour cette Freebox.",
@@ -508,6 +520,7 @@ class FreeboxCard extends HTMLElement {
 		show_hardware: true,
 		show_storage_raid: true,
 		show_network_ports: true,
+		show_wifi_repeaters: true,
 		show_fans: true,
 		show_temperatures: true,
 		show_telephony: true,
@@ -591,7 +604,7 @@ class FreeboxCard extends HTMLElement {
 		const source = config && typeof config === "object" ? config : {};
 		const safeConfig = {};
 		const stringFields = ["name", "device_id", "layout", "latency_entity", "packet_loss_entity", "download_bandwidth", "upload_bandwidth", "history_hours", "hardware_history_hours", "admin_console_ip"];
-		const booleanFields = ["show_internet", "show_system", "show_hardware", "show_storage_raid", "show_network_ports", "show_fans", "show_temperatures", "show_telephony", "show_devices", "show_connected_tile", "show_disconnected_tile", "show_disabled_tile", "show_total_tile", "show_connected_devices_list", "show_disconnected_devices_list", "show_debug", "show_header", "show_card_background", "show_wifi_button", "show_reboot_button", "show_admin_console_button", "show_bandwidth_history", "show_network_quality_history", "show_live_metrics", "show_history_maximums", "show_history_statistics", "show_history_zoom"];
+		const booleanFields = ["show_internet", "show_system", "show_hardware", "show_storage_raid", "show_network_ports", "show_wifi_repeaters", "show_fans", "show_temperatures", "show_telephony", "show_devices", "show_connected_tile", "show_disconnected_tile", "show_disabled_tile", "show_total_tile", "show_connected_devices_list", "show_disconnected_devices_list", "show_debug", "show_header", "show_card_background", "show_wifi_button", "show_reboot_button", "show_admin_console_button", "show_bandwidth_history", "show_network_quality_history", "show_live_metrics", "show_history_maximums", "show_history_statistics", "show_history_zoom"];
 		for (const key of stringFields)
 			if (typeof source[key] === "string") safeConfig[key] = source[key].slice(0, 512);
 		for (const key of booleanFields)
@@ -638,6 +651,10 @@ class FreeboxCard extends HTMLElement {
 		}
 		if (valueSignature === this._lastRenderSignature) return;
 		this._lastRenderSignature = valueSignature;
+		if (this._getWifiRepeaters().length && (this._config.show_system !== false || (this._config.show_hardware !== false && this._config.show_wifi_repeaters !== false))) {
+			this._render();
+			return;
+		}
 		if (this._trackerDisplaySignature() !== this._lastTrackerDisplaySignature) {
 			this._render();
 			return;
@@ -675,6 +692,7 @@ class FreeboxCard extends HTMLElement {
 			add(value);
 		}
 		if (this._config.show_devices !== false) this._getScopedNetworkTrackers().forEach((entity) => add(entity.entity_id));
+		this._getWifiRepeaters().forEach((repeater) => add(repeater.entityId));
 		if (this._config.show_hardware !== false && this._config.show_network_ports !== false) this._getNetworkPorts().forEach((port) => { add(port.link); add(port.speed); add(port.rx); add(port.tx); });
 		for (const direction of ["download", "upload"]) {
 			const capacity = getFreeboxCapacity(hass, this._getSelectedDeviceId(), direction);
@@ -1858,6 +1876,49 @@ class FreeboxCard extends HTMLElement {
 			.sort((a, b) => a.entity_id.localeCompare(b.entity_id));
 	}
 
+	_getWifiRepeaters() {
+		const seen = new Set();
+		const normalize = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[_-]+/g, " ");
+		const isRepeater = (value) => /(?:^|\s)(?:repeteur|repeater)(?:\s|$)/.test(normalize(value));
+		return this._getScopedNetworkTrackers().flatMap((entity) => {
+			if (entity.disabled_by || entity.scopedDevice?.disabled_by || entity.platform !== "freebox") return [];
+			if (!isRepeater(entity.original_name) && !isRepeater(entity.scopedDevice?.name) && !isRepeater(entity.entity_id)) return [];
+			const key = entity.device_id || entity.entity_id;
+			if (seen.has(key)) return [];
+			seen.add(key);
+			const state = this._hass?.states?.[entity.entity_id];
+			const connection = (entity.scopedDevice?.connections || []).find((item) => item?.[0] === "mac");
+			return [{
+				entityId: entity.entity_id,
+				name: state?.attributes?.friendly_name || entity.name || entity.original_name || entity.entity_id,
+				status: state?.state === "home" ? "connected" : state?.state === "not_home" ? "disconnected" : "unknown",
+				mac: state?.attributes?.mac || connection?.[1] || "",
+				lastConnection: state?.attributes?.last_time_reachable || "",
+			}];
+		});
+	}
+
+	_repeaterTile(repeater) {
+		const statusKey = repeater.status === "connected" ? "repeater_connected" : repeater.status === "disconnected" ? "repeater_disconnected" : "repeater_unknown";
+		const timestamp = this._parseTrackerTimestamp(repeater.lastConnection);
+		const date = Number.isFinite(timestamp) ? this._formatGraphDateTime(new Date(timestamp)) : "";
+		return `<button type="button" class="hardware-tile repeater-tile ${repeater.status}" data-more-info="${this._escape(repeater.entityId)}">
+			<div class="repeater-heading"><svg class="repeater-device" viewBox="0 0 80 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+				<path d="M4 17 H76 V30 C76 40 60 45 40 45 C20 45 4 40 4 30 Z" fill="#BFC1C1"/>
+				<ellipse cx="40" cy="17" rx="36" ry="13" fill="#E7E8E8"/>
+				<g transform="translate(0 3)">
+					<path d="M35 33 Q40 29 45 33 M37.5 36 Q40 34 42.5 36" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round"/>
+					<circle cx="40" cy="38.5" r="0.9" fill="#FFFFFF"/>
+				</g>
+			</svg><strong class="repeater-name">${this._escape(repeater.name)}</strong></div>
+            <div class="repeater-details">
+                <small class="repeater-row repeater-state"><em>Status</em><span class="repeater-status-value">${this._escape(this._t(statusKey))}</span></small>
+                ${repeater.mac ? `<small class="repeater-row"><em>MAC</em><span>${this._escape(repeater.mac)}</span></small>` : ""}
+                ${date ? `<small class="repeater-row repeater-last-connection"><em>${this._escape(this._t("repeater_last_connection"))}</em><span>${this._escape(date)}</span></small>` : ""}
+            </div>
+        </button>`;
+	}
+
 	_getTrackerData() {
 		const stats = { total: 0, home: 0, away: 0, disabled: 0 };
 		const connectedNames = [];
@@ -1978,6 +2039,22 @@ class FreeboxCard extends HTMLElement {
 		}, 1200);
 	}
 
+	_navigateToRepeaters() {
+		const section = this.shadowRoot?.querySelector('section.panel[data-section-key="hardware"]');
+		if (!section) return;
+		if (this._config.layout === "single") {
+			if (!this._applySingleSection("hardware")) return;
+			this._saveActiveSection();
+		} else if (this._collapsedSections.hardware === true) {
+			this._collapsedSections = { ...this._collapsedSections, hardware: false };
+			this._applyCollapsedSections();
+			this._saveCollapsedSections();
+		}
+		requestAnimationFrame(() => {
+			const grid = section.querySelector(".repeaters-grid");
+			grid?.closest(".hardware-group")?.scrollIntoView({ behavior: "smooth", block: "start" });
+		});
+	}
 	_bindInteractiveElements(root = this.shadowRoot) {
 		if (!root._portRateClickBound) {
 			root._portRateClickBound = true;
@@ -1992,6 +2069,15 @@ class FreeboxCard extends HTMLElement {
 				}));
 			});
 		}
+		root.querySelectorAll("[data-repeaters-navigation]").forEach((element) => {
+			const navigate = () => this._navigateToRepeaters();
+			element.addEventListener("click", navigate);
+			element.addEventListener("keydown", (event) => {
+				if (event.key !== "Enter" && event.key !== " ") return;
+				event.preventDefault();
+				navigate();
+			});
+		});
 		root.querySelectorAll("[data-action]").forEach((element) => element.addEventListener("click", (event) => { event.stopPropagation(); this._handleClick(event); }));
 		root.querySelectorAll("[data-more-info]").forEach((element) => element.addEventListener("click", () => {
 			const entityId = element.dataset.moreInfo;
@@ -3184,6 +3270,9 @@ class FreeboxCard extends HTMLElement {
 		const wifiAvailable = isEntityAvailable(this._hass, e.wifi);
 		const rebootAvailable = isEntityAvailable(this._hass, e.reboot);
 		const wanStatus = getWanStatus(this._hass, e.wanStatus);
+		const repeaters = this._getWifiRepeaters();
+		const connectedRepeaters = repeaters.filter((repeater) => repeater.status === "connected").length;
+		const repeaterTone = connectedRepeaters === repeaters.length ? "" : "danger";
 		const details = [
 			[wanStatus?.icon || "mdi:alert-circle", "internet_status", wanStatus ? this._t(wanStatus.label) : undefined, wanStatus?.tone || "", false],
 			["mdi:router-wireless", "freebox_model", this._getFreeboxModel(), "", true],
@@ -3197,6 +3286,7 @@ class FreeboxCard extends HTMLElement {
 			["mdi:ip-network", "ipv6", info.ipv6, "", true],
 			["mdi:clock-outline", "uptime", this._getUptimeDisplay(e, info) || undefined, "", true],
 		].filter(([, , value]) => value !== undefined && value !== null && value !== "");
+		if (repeaters.length) details.push(["mdi:wifi-marker", "wifi_repeaters", `${connectedRepeaters}/${repeaters.length}`, repeaterTone, false]);
 
 		if (!details.length)
 			return "";
@@ -3208,7 +3298,7 @@ class FreeboxCard extends HTMLElement {
 		</span>`;
 		return `<section class="panel detail-panel system-info-panel" data-section-key="system">
 			<div class="section-title system-title"><span><ha-icon icon="mdi:server"></ha-icon>${escapeHtml(this._t("system"))}</span>${systemActions}</div>
-			${details.map(([icon, key, value, tone, copyable]) => this._detail(icon, this._t(key), String(value), tone, copyable)).join("")}
+			${details.map(([icon, key, value, tone, copyable]) => key === "wifi_repeaters" && this._config.show_hardware !== false && this._config.show_wifi_repeaters !== false ? this._detail(icon, this._t(key), String(value), tone, copyable).replace('<div class="detail ', '<div role="button" tabindex="0" data-repeaters-navigation="true" class="detail ') : this._detail(icon, this._t(key), String(value), tone, copyable)).join("")}
 		</section>`;
 	}
 
@@ -3223,12 +3313,14 @@ class FreeboxCard extends HTMLElement {
 		const storage = sortEntities((e.hardwareStorage || []).filter((id) => isEntityAvailable(this._hass, id)));
 		const raid = sortEntities((e.hardwareRaid || []).filter((id) => isEntityAvailable(this._hass, id)));
 		const ports = this._config.show_network_ports !== false ? this._getNetworkPorts() : [];
-		if (!temperatures.length && !fans.length && !storage.length && !raid.length && !ports.length) return "";
+		const repeaters = this._config.show_wifi_repeaters !== false ? this._getWifiRepeaters() : [];
+		if (!temperatures.length && !fans.length && !storage.length && !raid.length && !ports.length && !repeaters.length) return "";
 		this._pendingHardwareHistory = Object.fromEntries([...fans.map((id) => [id, "fan"]), ...temperatures.map((id) => [id, "temperature"])]);
 
 		return `<section class="panel detail-panel hardware-panel" data-section-key="hardware">
 			<div class="section-title"><ha-icon icon="mdi:memory"></ha-icon>${escapeHtml(this._t("hardware"))}</div>
 			${ports.length ? this._hardwareGroup(this._t("network_ports"), "mdi:lan", ports.map((port) => this._networkPortTile(port)).join(""), "network-ports-grid") : ""}
+			${repeaters.length ? this._hardwareGroup(this._t("wifi_repeaters"), "mdi:wifi-marker", repeaters.map((repeater) => this._repeaterTile(repeater)).join(""), "repeaters-grid") : ""}
 			${this._config.show_storage_raid !== false && (storage.length || raid.length) ? this._hardwareGroup(this._t("disks"), "mdi:harddisk", [...storage.map((id) => this._hardwareTile(id, "storage")), ...raid.map((id) => this._hardwareTile(id, "raid"))].join("")) : ""}
 			${this._config.show_fans !== false && fans.length ? this._hardwareGroup(this._t("fans"), "mdi:fan", fans.map((id) => this._hardwareTile(id, "fan")).join("")) : ""}
 			${this._config.show_temperatures !== false && temperatures.length ? this._hardwareGroup(this._t("temperatures"), "mdi:thermometer", temperatures.map((id) => this._hardwareTile(id, "temperature")).join(""), "temperature-grid") : ""}
@@ -3774,6 +3866,20 @@ class FreeboxCard extends HTMLElement {
 			.hardware-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:8px; }
 			.hardware-grid:not(.temperature-grid):has(.hardware-tile:only-child) { grid-template-columns:max-content; }
 			.hardware-grid:not(.temperature-grid):has(.hardware-tile:only-child) .hardware-tile { width:max-content; min-width:105px; }
+			.hardware-grid.repeaters-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+			.hardware-grid.repeaters-grid:has(.repeater-tile:only-child) { grid-template-columns:minmax(0,1fr); }
+			@container (max-width:480px) { .hardware-grid.repeaters-grid { grid-template-columns:minmax(0,1fr); } }
+			.hardware-grid.repeaters-grid .repeater-tile { display:flex; flex-direction:column; align-items:stretch; gap:3px; min-width:0; width:100%; padding:10px 12px; text-align:left; cursor:pointer; }
+			.repeater-heading { display:flex; align-items:center; gap:5px; min-width:0; min-height:40px; margin-bottom:5px; }
+			.repeater-device { display:block; flex:0 0 60px; width:60px; height:36px; overflow:visible; }
+			.repeater-tile .repeater-name { min-width:0; overflow-wrap:anywhere; white-space:normal; color:var(--primary-text-color); font-size:12px; font-weight:600; line-height:1.25; }
+			.repeater-details { display:grid; gap:4px; min-width:0; }
+			.repeater-tile .repeater-row { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:2px 7px; min-width:0; color:var(--primary-text-color); font-size:11px; line-height:1.3; }
+			.repeater-tile .repeater-row em { color:var(--secondary-text-color); font-style:normal; }
+			.repeater-tile .repeater-row span { min-width:0; max-width:100%; overflow-wrap:anywhere; text-align:right; color:var(--primary-text-color); font-weight:700; }
+			.repeater-tile.connected .repeater-status-value { color:#43a047; }
+			.repeater-tile.disconnected .repeater-status-value { color:#e53935; }
+			.repeater-tile.unknown .repeater-status-value { color:var(--secondary-text-color); }
 			.hardware-grid.network-ports-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:6px; }
 			.hardware-grid.network-ports-grid .network-port-tile { display:flex; flex-direction:column; gap:2px; min-height:0; padding:7px 9px; border-radius:9px; }
 			.network-port-heading { display:flex; align-items:center; gap:6px; width:100%; min-width:0; }
@@ -3842,6 +3948,7 @@ class FreeboxCard extends HTMLElement {
 			.interactive, button { cursor:pointer; }
 			.detail { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:9px; padding:9px 0; }
 			.detail + .detail { border-top:1px solid var(--divider-color); }
+			.detail[data-repeaters-navigation] { cursor:pointer; }
 			.detail ha-icon { --mdc-icon-size:19px; color:var(--secondary-text-color); }
 			.detail ha-icon.danger { color:var(--error-color); }
 			.detail strong.success { color:#43a047; }
@@ -4101,7 +4208,7 @@ class FreeboxCardEditor extends HTMLElement {
 				: key === "system"
 					? `<div class="section-suboptions">${this._switchRow("show_admin_console_button", this._et("show_admin_console_button"))}<label>${escapeHtml(this._et("admin_console_ip"))}<input data-config="admin_console_ip" type="text" inputmode="decimal" autocomplete="off" placeholder="mafreebox.freebox.fr"></label>${this._switchRow("show_wifi_button", this._et("show_wifi_button"), "wifi")}${this._switchRow("show_reboot_button", this._et("show_reboot_button"), "reboot")}</div>`
 				: key === "hardware"
-					? `<div class="section-suboptions"><div class="option-group-content">${this._switchRow("show_network_ports", this._et("show_network_ports"), "network_ports")}${this._switchRow("show_storage_raid", this._et("show_storage_raid"), "storage_raid")}${this._switchRow("show_fans", this._et("show_fans"), "fans")}${this._switchRow("show_temperatures", this._et("show_temperatures"), "temperatures")}<label>${escapeHtml(this._et("hardware_history_hours"))}<input data-config="hardware_history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label></div></div>`
+					? `<div class="section-suboptions"><div class="option-group-content">${this._switchRow("show_network_ports", this._et("show_network_ports"), "network_ports")}${this._switchRow("show_wifi_repeaters", this._et("show_wifi_repeaters"))}${this._switchRow("show_storage_raid", this._et("show_storage_raid"), "storage_raid")}${this._switchRow("show_fans", this._et("show_fans"), "fans")}${this._switchRow("show_temperatures", this._et("show_temperatures"), "temperatures")}<label>${escapeHtml(this._et("hardware_history_hours"))}<input data-config="hardware_history_hours" type="number" min="1" max="168" step="1" placeholder="24"></label></div></div>`
 					: key === "devices"
 						? `<div class="section-suboptions"><div class="option-group-content">${this._switchRow("show_connected_tile", this._et("show_connected_tile"))}${this._switchRow("show_disconnected_tile", this._et("show_disconnected_tile"))}${this._switchRow("show_disabled_tile", this._et("show_disabled_tile"))}${this._switchRow("show_total_tile", this._et("show_total_tile"))}${this._switchRow("show_connected_devices_list", this._et("show_connected_devices_list"))}${this._switchRow("show_disconnected_devices_list", this._et("show_disconnected_devices_list"))}</div></div>`
 						: "";
