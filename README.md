@@ -44,8 +44,8 @@ Une carte Lovelace responsive pour [Home Assistant](https://www.home-assistant.i
 
 - Détection automatique de la Freebox et du capteur de latence via l’intégration Ping
 - Suivi des débits descendant et montant, de la latence, de la perte de paquets et de leurs historiques synchronisés, avec statistiques de période, zoom et navigation optionnels
-- Informations système : WAN, modèle, hardware, firmware, réseau et disponibilité
-- Surveillance du matériel : ports Ethernet, SFP LAN et Freeplug, stockage, RAID, ventilateurs et températures, avec mini-graphiques lorsque les capteurs correspondants sont disponibles
+- Informations système : WAN, modèle, hardware, firmware, réseau, disponibilité et état des répéteurs Wi-Fi
+- Surveillance du matériel : ports Ethernet, SFP LAN et Freeplug, répéteurs Wi-Fi, stockage, RAID, ventilateurs et températures, avec mini-graphiques lorsque les capteurs correspondants sont disponibles
 - Contrôle du Wi-Fi, redémarrage avec confirmation et accès direct à Freebox OS, avec adresse IP optionnelle
 - Téléphonie avec suivi et réinitialisation des appels manqués
 - Suivi des appareils connectés, déconnectés et désactivés avec listes détaillées, noms, adresses MAC et IPv4 disponibles, dates de connexion, copie individuelle et export CSV
@@ -119,39 +119,6 @@ En mode Compact, les mini-graphiques utilisent la période définie par `history
 
 Le configurateur masque les options sans effet dans le mode sélectionné. En mode Compact, les groupes **Boutons du bandeau**, **Mesures en temps réel** et **Informations d’état** sont repliables. Les options non prises en charge par la Freebox restent désactivées avec un message explicatif.
 
-## 🔌 Surveillance des ports réseau
-
-Dans la section **Matériel**, Freebox Card détecte les ports Ethernet, SFP LAN et Freeplug exposés par l'intégration Freebox. Le nombre de ports dépend du modèle et des entités disponibles. Les ports apparaissent avant **Stockage et RAID**.
-
-- L'icône indique l'état du lien : vert lorsque le port est connecté, gris lorsqu'il est déconnecté et orange si son état est inconnu. Elle émet des impulsions irrégulières lorsqu'un trafic est mesuré, sauf si la réduction des animations est activée.
-- La vitesse affichée à côté du nom correspond à la **vitesse négociée du lien**, pas à la capacité théorique du port.
-- Si les capteurs `port_rx_rate` et/ou `port_tx_rate` sont disponibles, un mini-graphique présente l'historique du trafic sur les **cinq dernières minutes**. Les valeurs instantanées sont converties automatiquement en kbit/s, Mbit/s ou Gbit/s.
-- Cliquez sur une valeur reçue (↓) ou envoyée (↑) pour ouvrir les informations du capteur Home Assistant correspondant. Le graphique et les valeurs sont masqués lorsque le port est déconnecté.
-
-La détection repose sur les entités `port_link`, `port_link_speed`, `port_rx_rate` et `port_tx_rate` disponibles pour la Freebox sélectionnée. Les ports sans capteur d'état reconnu ne sont pas affichés. Les capteurs indisponibles ne produisent pas de valeurs fictives.
-
-La fonction est activée par défaut en modes **Standard** et **Section unique**. Pour la désactiver, utilisez l'option **Afficher les ports réseau** dans le configurateur ou définissez `show_network_ports: false`.
-
-## 📶 Détection des capacités de connexion
-
-Si l'intégration Freebox expose les entités `bandwidth_down` et `bandwidth_up`, la carte utilise automatiquement leurs valeurs pour les capacités maximales des jauges Download et Upload. Les valeurs sont normalisées en Mbit/s.
-
-Une valeur renseignée manuellement dans `download_bandwidth` ou `upload_bandwidth` reste prioritaire. Si elle diffère de la valeur détectée, le configurateur affiche un avertissement et propose le bouton **Utiliser la valeur détectée**. Ce bouton supprime la valeur personnalisée pour revenir à la détection automatique, sans enregistrer de valeur fixe.
-
-En l'absence de capteur de capacité disponible, la carte conserve son comportement habituel. Cette fonction dépend de la version de l'intégration Freebox.
-
-## 📱 Détails des appareils et copie
-
-Les listes **Appareils connectés** et **Appareils déconnectés** affichent le nom de chaque appareil, son adresse IPv4 et son adresse MAC lorsqu'elles sont disponibles, ainsi que sa date de connexion. Des séparateurs discrets distinguent les appareils.
-
-L'adresse IP est lue depuis l'attribut `ip` du `device_tracker` fourni par l'intégration Freebox. Lorsqu'il est disponible, cet attribut peut contenir la dernière IPv4 connue d'un appareil déconnecté. Si l'intégration ne fournit pas d'IP, le champ reste absent.
-
-## 📤 Export CSV des appareils
-
-Dans la section **Appareils**, l’icône de sauvegarde permet d’exporter séparément les listes des appareils connectés et déconnectés au format CSV.
-
-Le fichier utilise le point-virgule comme séparateur et contient les colonnes **appareil**, **date**, **heure**, **MAC** et **IP**. Les valeurs MAC et IP restent vides lorsqu’elles sont indisponibles. Les dates et heures respectent les préférences de l’utilisateur Home Assistant. Pour les appareils connectés, la date correspond au début de la connexion actuelle. Pour les appareils déconnectés, elle correspond à la dernière disponibilité remontée par la Freebox.
-
 ## 📶 Contrôles Wi-Fi et redémarrage
 
 Les boutons **Wi-Fi** et **Redémarrer** permettent de contrôler directement votre Freebox depuis la carte.
@@ -185,7 +152,6 @@ Les graphiques :
 - Utilisent une moyenne pondérée dans le temps pour la perte de paquets et affichent `0 %` lorsqu’aucune perte n’est présente dans la période visible
 - Recalculent les statistiques lors d’un zoom ou d’un déplacement dans l’historique, sans nouvel appel à l’API History
 - Peuvent être masqués indépendamment de la section **Bande passante**
-
 
 ### Zoom et navigation
 
@@ -244,7 +210,9 @@ La section **Système** propose un bouton ouvrant l’interface d’administrati
 | `show_system` | booléen | non | `true` | Afficher les informations système ; contrôle l’état Internet et la disponibilité en mode Compact |
 | `show_admin_console_button` | booléen | non | `true` | Afficher le bouton Freebox OS dans la section Système ou dans la zone d’actions du mode Compact |
 | `admin_console_ip` | chaîne | non | — | Adresse IPv4 optionnelle utilisée pour accéder à Freebox OS lorsque `mafreebox.freebox.fr` n’est pas accessible |
-| `show_hardware` | booléen | non | `true` | Afficher les ports réseau, le stockage, le RAID, les ventilateurs et les températures |
+| `show_hardware` | booléen | non | `true` | Afficher les ports réseau, les répéteurs Wi-Fi, le stockage, le RAID, les ventilateurs et les températures |
+| `show_network_ports` | booléen | non | `true` | Afficher les ports réseau détectés dans la section Matériel (modes Standard et Section unique) |
+| `show_wifi_repeaters` | booléen | non | `true` | Afficher les tuiles des répéteurs Wi-Fi dans Matériel, sans modifier le compteur automatique Système |
 | `show_network_ports` | booléen | non | `true` | Afficher les ports réseau détectés dans la section Matériel (modes Standard et Section unique) |
 | `show_telephony` | booléen | non | `true` | Afficher la section Téléphonie ; contrôle les appels manqués en mode Compact |
 | `show_devices` | booléen | non | `true` | Afficher les statistiques et listes des appareils ; contrôle le compteur d’appareils en mode Compact |
