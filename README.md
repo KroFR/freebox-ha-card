@@ -20,13 +20,13 @@ Une carte Lovelace responsive pour [Home Assistant](https://www.home-assistant.i
 
 | Thème clair | Thème sombre |
 |---|---|
-| <img width="501" height="532" alt="image" src="https://github.com/user-attachments/assets/1349d2c9-d0f8-4131-b32b-a95aed3c7606" /> | <img width="504" height="534" alt="image" src="https://github.com/user-attachments/assets/13bc1390-3119-4410-84c1-86e537c59306" /> |
+| <img width="501" height="572" alt="image" src="https://github.com/user-attachments/assets/cc60e44d-c956-40f6-82ae-c19dec13a731" /> | <img width="502" height="577" alt="image" src="https://github.com/user-attachments/assets/d0178cd3-dd94-4907-bd88-a5e05b0bca5f" /> |
 
 ### Matériel
 
 | Thème clair | Thème sombre |
 |---|---|
-| <img width="501" height="753" alt="image" src="https://github.com/user-attachments/assets/5328db87-229f-4a76-b3a1-f832459fe141" /> | <img width="502" height="756" alt="image" src="https://github.com/user-attachments/assets/625d39d2-4fc0-451d-b5e2-cf400c4563d2" /> |
+| <img width="502" height="937" alt="image" src="https://github.com/user-attachments/assets/7d2c1585-b39b-4445-bc5c-f2f9895fc500" /> | <img width="502" height="937" alt="image" src="https://github.com/user-attachments/assets/e671dcae-ebcd-4c28-a5d3-32ad5d39b14b" /> |
 
 ### Téléphonie
 
