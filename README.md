@@ -213,7 +213,6 @@ La section **Système** propose un bouton ouvrant l’interface d’administrati
 | `show_hardware` | booléen | non | `true` | Afficher les ports réseau, les répéteurs Wi-Fi, le stockage, le RAID, les ventilateurs et les températures |
 | `show_network_ports` | booléen | non | `true` | Afficher les ports réseau détectés dans la section Matériel (modes Standard et Section unique) |
 | `show_wifi_repeaters` | booléen | non | `true` | Afficher les tuiles des répéteurs Wi-Fi dans Matériel, sans modifier le compteur automatique Système |
-| `show_network_ports` | booléen | non | `true` | Afficher les ports réseau détectés dans la section Matériel (modes Standard et Section unique) |
 | `show_telephony` | booléen | non | `true` | Afficher la section Téléphonie ; contrôle les appels manqués en mode Compact |
 | `show_devices` | booléen | non | `true` | Afficher les statistiques et listes des appareils ; contrôle le compteur d’appareils en mode Compact |
 | `show_debug` | booléen | non | `false` | Afficher les informations de diagnostic et les actions d’export |
