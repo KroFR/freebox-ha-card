@@ -8,6 +8,10 @@
 
 const CARD_VERSION = "2026.12.5";
 
+/* ---------------------------------------------------------------------- */
+/* Entity Discovery Configuration                                         */
+/* ---------------------------------------------------------------------- */
+
 const FREEBOX_RATE_UNITS = Object.freeze(["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "B/s", "kB/s", "MB/s", "GB/s", "KiB/s", "MiB/s"]);
 
 const FREEBOX_DISCOVERY_RULES = Object.freeze({
@@ -651,10 +655,6 @@ class FreeboxCard extends HTMLElement {
 		}
 		if (valueSignature === this._lastRenderSignature) return;
 		this._lastRenderSignature = valueSignature;
-		if (this._getWifiRepeaters().length && (this._config.show_system !== false || (this._config.show_hardware !== false && this._config.show_wifi_repeaters !== false))) {
-			this._render();
-			return;
-		}
 		if (this._trackerDisplaySignature() !== this._lastTrackerDisplaySignature) {
 			this._render();
 			return;
@@ -674,6 +674,7 @@ class FreeboxCard extends HTMLElement {
 			darkMode: Boolean(hass.themes?.darkMode),
 			entities: { ...resolved, hardwareTemperatures: resolved.hardwareTemperatures, hardwareFans: resolved.hardwareFans, hardwareStorage: resolved.hardwareStorage, hardwareRaid: resolved.hardwareRaid, networkPorts: this._getNetworkPorts().map((port) => [port.id, port.link, port.speed, port.rx, port.tx]) },
 			trackers,
+			repeaters: this._getWifiRepeaters().map((repeater) => repeater.entityId).sort(),
 		});
 	}
 
@@ -1999,8 +2000,37 @@ class FreeboxCard extends HTMLElement {
 				if (strong) strong.textContent = value;
 			}
 		});
+		const root = this.shadowRoot;
+		const repeaters = this._getWifiRepeaters();
+		for (const repeater of repeaters) {
+			const tile = [...root.querySelectorAll(".repeater-tile")].find((node) => node.dataset.moreInfo === repeater.entityId);
+			if (!tile) continue;
+			const statusKey = repeater.status === "connected" ? "repeater_connected" : repeater.status === "disconnected" ? "repeater_disconnected" : "repeater_unknown";
+			const status = tile.querySelector(".repeater-status-value");
+			if (status) status.textContent = this._t(statusKey);
+			tile.classList.remove("connected", "disconnected", "unknown");
+			tile.classList.add(repeater.status);
+			const name = tile.querySelector(".repeater-name");
+			if (name) name.textContent = repeater.name;
+			const mac = tile.querySelector(".repeater-row:not(.repeater-state):not(.repeater-last-connection) span");
+			if (mac) mac.textContent = repeater.mac || "";
+			const timestamp = this._parseTrackerTimestamp(repeater.lastConnection);
+			const date = Number.isFinite(timestamp) ? this._formatGraphDateTime(new Date(timestamp)) : "";
+			const last = tile.querySelector(".repeater-last-connection span");
+			if (last) last.textContent = date;
+		}
+		const row = [...root.querySelectorAll(".system-info-panel .detail")].find((node) => node.textContent?.includes(this._t("wifi_repeaters")));
+		if (row) {
+			const connected = repeaters.filter((repeater) => repeater.status === "connected").length;
+			const value = row.querySelector("strong");
+			if (value) {
+				value.textContent = `${connected}/${repeaters.length}`;
+				value.classList.toggle("danger", connected !== repeaters.length);
+				row.classList.toggle("danger", connected !== repeaters.length);
+				row.querySelector("ha-icon")?.classList.toggle("danger", connected !== repeaters.length);
+			}
+		}
 	}
-
 	async _copyToClipboard(value, element) {
 		const text = String(value ?? "");
 		if (!text) return;
