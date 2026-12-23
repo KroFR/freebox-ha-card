@@ -6,7 +6,7 @@
  * License: MIT
  */
 
-const CARD_VERSION = "2026.12.4";
+const CARD_VERSION = "2026.12.5";
 
 const FREEBOX_RATE_UNITS = Object.freeze(["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "B/s", "kB/s", "MB/s", "GB/s", "KiB/s", "MiB/s"]);
 
