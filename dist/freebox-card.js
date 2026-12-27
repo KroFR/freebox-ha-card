@@ -1904,21 +1904,21 @@ class FreeboxCard extends HTMLElement {
 		const statusKey = repeater.status === "connected" ? "repeater_connected" : repeater.status === "disconnected" ? "repeater_disconnected" : "repeater_unknown";
 		const timestamp = this._parseTrackerTimestamp(repeater.lastConnection);
 		const date = Number.isFinite(timestamp) ? this._formatGraphDateTime(new Date(timestamp)) : "";
-		return `<button type="button" class="hardware-tile repeater-tile ${repeater.status}" data-more-info="${this._escape(repeater.entityId)}">
-			<div class="repeater-heading"><svg class="repeater-device" viewBox="0 0 80 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+		return `<div class="hardware-tile repeater-tile ${repeater.status}">
+			<button type="button" class="repeater-heading" data-more-info="${this._escape(repeater.entityId)}"><svg class="repeater-device" viewBox="0 0 80 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
 				<path d="M4 17 H76 V30 C76 40 60 45 40 45 C20 45 4 40 4 30 Z" fill="#BFC1C1"/>
 				<ellipse cx="40" cy="17" rx="36" ry="13" fill="#E7E8E8"/>
 				<g transform="translate(0 3)">
 					<path d="M35 33 Q40 29 45 33 M37.5 36 Q40 34 42.5 36" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round"/>
 					<circle cx="40" cy="38.5" r="0.9" fill="#FFFFFF"/>
 				</g>
-			</svg><strong class="repeater-name">${this._escape(repeater.name)}</strong></div>
+			</svg><strong class="repeater-name">${this._escape(repeater.name)}</strong></button>
             <div class="repeater-details">
                 <small class="repeater-row repeater-state"><em>Status</em><span class="repeater-status-value">${this._escape(this._t(statusKey))}</span></small>
-                ${repeater.mac ? `<small class="repeater-row"><em>MAC</em><span>${this._escape(repeater.mac)}</span></small>` : ""}
-                ${date ? `<small class="repeater-row repeater-last-connection"><em>${this._escape(this._t("repeater_last_connection"))}</em><span>${this._escape(date)}</span></small>` : ""}
+                ${repeater.mac ? `<small class="repeater-row"><em>MAC</em><button type="button" class="repeater-copy-value" data-copy-value="${this._escape(repeater.mac)}" title="${this._escape(this._t("copy_value"))}" aria-label="${this._escape(this._t("copy_value"))}"><span>${this._escape(repeater.mac)}</span></button></small>` : ""}
+                ${date ? `<small class="repeater-row repeater-last-connection"><em>${this._escape(this._t("repeater_last_connection"))}</em><button type="button" class="repeater-copy-value" data-copy-value="${this._escape(date.replace(" · ", " "))}" title="${this._escape(this._t("copy_value"))}" aria-label="${this._escape(this._t("copy_value"))}"><span>${this._escape(date)}</span></button></small>` : ""}
             </div>
-        </button>`;
+        </div>`;
 	}
 
 	_getTrackerData() {
@@ -2004,7 +2004,7 @@ class FreeboxCard extends HTMLElement {
 		const root = this.shadowRoot;
 		const repeaters = this._getWifiRepeaters();
 		for (const repeater of repeaters) {
-			const tile = [...root.querySelectorAll(".repeater-tile")].find((node) => node.dataset.moreInfo === repeater.entityId);
+			const tile = [...root.querySelectorAll(".repeater-tile")].find((node) => node.querySelector(".repeater-heading")?.dataset.moreInfo === repeater.entityId);
 			if (!tile) continue;
 			const statusKey = repeater.status === "connected" ? "repeater_connected" : repeater.status === "disconnected" ? "repeater_disconnected" : "repeater_unknown";
 			const status = tile.querySelector(".repeater-status-value");
@@ -2013,12 +2013,12 @@ class FreeboxCard extends HTMLElement {
 			tile.classList.add(repeater.status);
 			const name = tile.querySelector(".repeater-name");
 			if (name) name.textContent = repeater.name;
-			const mac = tile.querySelector(".repeater-row:not(.repeater-state):not(.repeater-last-connection) span");
-			if (mac) mac.textContent = repeater.mac || "";
+			const mac = tile.querySelector(".repeater-row:not(.repeater-state):not(.repeater-last-connection) .repeater-copy-value");
+			if (mac) { mac.dataset.copyValue = repeater.mac || ""; if (!mac.classList.contains("copied")) mac.querySelector("span").textContent = repeater.mac || ""; }
 			const timestamp = this._parseTrackerTimestamp(repeater.lastConnection);
 			const date = Number.isFinite(timestamp) ? this._formatGraphDateTime(new Date(timestamp)) : "";
-			const last = tile.querySelector(".repeater-last-connection span");
-			if (last) last.textContent = date;
+			const last = tile.querySelector(".repeater-last-connection .repeater-copy-value");
+			if (last) { last.dataset.copyValue = date.replace(" · ", " "); if (!last.classList.contains("copied")) last.querySelector("span").textContent = date; }
 		}
 		const row = [...root.querySelectorAll(".system-info-panel .detail")].find((node) => node.textContent?.includes(this._t("wifi_repeaters")));
 		if (row) {
@@ -3925,19 +3925,22 @@ class FreeboxCard extends HTMLElement {
 			.hardware-group-collapsed > .hardware-grid { display:none; }
 			.hardware-group-collapsed > .hardware-group-title { margin-bottom:0; }
 			.hardware-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:8px; }
-			.hardware-grid:not(.temperature-grid):has(.hardware-tile:only-child) { grid-template-columns:max-content; }
-			.hardware-grid:not(.temperature-grid):has(.hardware-tile:only-child) .hardware-tile { width:max-content; min-width:105px; }
+			.hardware-grid:not(.temperature-grid):not(.repeaters-grid):has(.hardware-tile:only-child) { grid-template-columns:max-content; }
+			.hardware-grid:not(.temperature-grid):not(.repeaters-grid):has(.hardware-tile:only-child) .hardware-tile { width:max-content; min-width:105px; }
 			.hardware-grid.repeaters-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 			.hardware-grid.repeaters-grid:has(.repeater-tile:only-child) { grid-template-columns:minmax(0,1fr); }
 			@container (max-width:480px) { .hardware-grid.repeaters-grid { grid-template-columns:minmax(0,1fr); } }
-			.hardware-grid.repeaters-grid .repeater-tile { display:flex; flex-direction:column; align-items:stretch; gap:3px; min-width:0; width:100%; padding:10px 12px; text-align:left; cursor:pointer; }
-			.repeater-heading { display:flex; align-items:center; gap:5px; min-width:0; min-height:40px; margin-bottom:5px; }
+			.hardware-grid.repeaters-grid .repeater-tile { box-sizing:border-box; display:flex; flex-direction:column; align-items:stretch; gap:3px; min-width:0; width:100%; padding:10px 12px; text-align:left; cursor:default; }
+			.repeater-heading { display:flex; align-items:center; gap:5px; min-width:0; min-height:40px; margin-bottom:5px; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
 			.repeater-device { display:block; flex:0 0 60px; width:60px; height:36px; overflow:visible; }
 			.repeater-tile .repeater-name { min-width:0; overflow-wrap:anywhere; white-space:normal; color:var(--primary-text-color); font-size:12px; font-weight:600; line-height:1.25; }
 			.repeater-details { display:grid; gap:4px; min-width:0; }
 			.repeater-tile .repeater-row { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:2px 7px; min-width:0; color:var(--primary-text-color); font-size:11px; line-height:1.3; }
 			.repeater-tile .repeater-row em { color:var(--secondary-text-color); font-style:normal; }
 			.repeater-tile .repeater-row span { min-width:0; max-width:100%; overflow-wrap:anywhere; text-align:right; color:var(--primary-text-color); font-weight:700; }
+			.repeater-copy-value { display:inline-flex; align-items:center; justify-content:flex-end; min-width:0; max-width:100%; padding:0; border:0; border-radius:4px; background:transparent; color:var(--primary-text-color); font:inherit; font-weight:700; text-align:right; cursor:pointer; }
+			.repeater-copy-value:hover { background:rgba(128,128,128,.10); }
+			.repeater-copy-value.copied, .repeater-copy-value.copied span { color:#43a047; }
 			.repeater-tile.connected .repeater-status-value { color:#43a047; }
 			.repeater-tile.disconnected .repeater-status-value { color:#e53935; }
 			.repeater-tile.unknown .repeater-status-value { color:var(--secondary-text-color); }
