@@ -417,6 +417,11 @@ function isEntityAvailable(hass, entityId) {
 	return Boolean(state && !["unknown", "unavailable"].includes(state));
 }
 
+function isRebootAvailable(hass, entityId) {
+	const state = entityId ? hass?.states?.[entityId] : null;
+	return Boolean(state && state.state !== "unavailable");
+}
+
 const ONLINE_STATES = new Set(["connected", "on", "online", "home", "up", "ok", "true", "1", "connecté", "connecte", "en ligne"]);
 
 function isWanOnline(hass, entityId) {
@@ -2208,7 +2213,7 @@ class FreeboxCard extends HTMLElement {
 		const compactHeaderActionItems = compactLayout ? [
 			this._config.show_admin_console_button !== false ? `<a class="system-action admin-console-action" href="${this._escape(this._getAdminConsoleUrl())}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(this._t("admin_console"))}" aria-label="${escapeHtml(this._t("admin_console"))}"><ha-icon icon="mdi:monitor-dashboard"></ha-icon></a>` : "",
 			this._config.show_wifi_button !== false && isEntityAvailable(this._hass, e.wifi) ? `<button type="button" class="system-action wifi ${this._hass.states[e.wifi]?.state === "on" ? "active" : ""}" data-action="wifi" data-entity="${this._escape(e.wifi)}" title="${escapeHtml(this._t("wifi"))}" aria-label="${escapeHtml(this._t("wifi"))}"><ha-icon icon="${this._hass.states[e.wifi]?.state === "on" ? "mdi:wifi" : "mdi:wifi-off"}"></ha-icon></button>` : "",
-			this._config.show_reboot_button !== false && isEntityAvailable(this._hass, e.reboot) ? `<button type="button" class="system-action reboot-action" data-action="reboot" data-entity="${this._escape(e.reboot)}" title="${escapeHtml(this._t("reboot"))}" aria-label="${escapeHtml(this._t("reboot"))}"><ha-icon icon="mdi:restart"></ha-icon></button>` : "",
+			this._config.show_reboot_button !== false && isRebootAvailable(this._hass, e.reboot) ? `<button type="button" class="system-action reboot-action" data-action="reboot" data-entity="${this._escape(e.reboot)}" title="${escapeHtml(this._t("reboot"))}" aria-label="${escapeHtml(this._t("reboot"))}"><ha-icon icon="mdi:restart"></ha-icon></button>` : "",
 		].filter(Boolean) : [];
 		const compactHeaderActions = compactHeaderActionItems.length
 			? `<span class="system-actions compact-header-actions">${compactHeaderActionItems.join("")}</span>`
@@ -3323,7 +3328,7 @@ class FreeboxCard extends HTMLElement {
 
 	_systemInfoSection(e, info) {
 		const wifiAvailable = isEntityAvailable(this._hass, e.wifi);
-		const rebootAvailable = isEntityAvailable(this._hass, e.reboot);
+		const rebootAvailable = isRebootAvailable(this._hass, e.reboot);
 		const wanStatus = getWanStatus(this._hass, e.wanStatus);
 		const repeaters = this._getWifiRepeaters();
 		const connectedRepeaters = repeaters.filter((repeater) => repeater.status === "connected").length;
@@ -4217,7 +4222,7 @@ class FreeboxCardEditor extends HTMLElement {
 		const entities = resolver._resolveEntities();
 		const available = (id) => isEntityAvailable(this._hass, id);
 		return {
-			wifi: available(entities.wifi), reboot: available(entities.reboot),
+			wifi: available(entities.wifi), reboot: isRebootAvailable(this._hass, entities.reboot),
 			storage_raid: [...(entities.hardwareStorage||[]), ...(entities.hardwareRaid||[])].some(available),
 			network_ports: resolver._getNetworkPorts().length > 0,
 			fans: (entities.hardwareFans||[]).some(available), temperatures: (entities.hardwareTemperatures||[]).some(available),
