@@ -1,4 +1,4 @@
-# 🛠️ Troubleshooting
+# 🛠️ Dépannage
 
 [← Back to README](../../README.md) · [Installation](./installation.md) · [Fonctionnalités](./features.md) · [Configuration](./configuration.md) · [Dépannage](./troubleshooting.md)
 
