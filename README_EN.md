@@ -55,10 +55,12 @@ A responsive Lovelace card for [Home Assistant](https://www.home-assistant.io/) 
 
 ## 📚 Documentation
 
-- [Installation](docs/en/installation.md)
-- [Features](docs/en/features.md)
-- [Configuration](docs/en/configuration.md)
-- [Troubleshooting](docs/en/troubleshooting.md)
+| Guide | Description |
+|---|---|
+| [Installation](docs/en/installation.md) | Install Freebox Card in Home Assistant |
+| [Features](docs/en/features.md) | Explore features and display modes |
+| [Configuration](docs/en/configuration.md) | Customize the card and its settings |
+| [Troubleshooting](docs/en/troubleshooting.md) | Resolve common issues |
 
 ## 📄 License
 
