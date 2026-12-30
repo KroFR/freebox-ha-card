@@ -1,6 +1,6 @@
 # 📦 Installation
 
-[← Back to README](../../README.md) · [Installation](./installation.md) · [Features](./features.md) · [Configuration](./configuration.md) · [Troubleshooting](./troubleshooting.md)
+[← Back to README](../../README_EN.md) · [Installation](./installation.md) · [Features](./features.md) · [Configuration](./configuration.md) · [Troubleshooting](./troubleshooting.md)
 
 ## ℹ️ Requirements
 
