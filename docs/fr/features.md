@@ -1,3 +1,7 @@
+# ✨ Fonctionnalités
+
+[← Back to README](../../README.md) · [Installation](./installation.md) · [Fonctionnalités](./features.md) · [Configuration](./configuration.md) · [Dépannage](./troubleshooting.md)
+
 ## 🧩 Modes d’affichage
 
 La carte propose trois modes, sélectionnables avec `layout` ou depuis le configurateur visuel :
