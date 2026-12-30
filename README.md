@@ -55,10 +55,12 @@ Une carte Lovelace responsive pour [Home Assistant](https://www.home-assistant.i
 
 ## 📚 Documentation
 
-- [Installation](docs/fr/installation.md)
-- [Fonctionnalités](docs/fr/features.md)
-- [Configuration](docs/fr/configuration.md)
-- [Dépannage](docs/fr/troubleshooting.md)
+| Guide | Description |
+|---|---|
+| [Installation](docs/fr/installation.md) | Installer Freebox Card dans Home Assistant |
+| [Fonctionnalités](docs/fr/features.md) | Explorer les fonctionnalités et les modes d'affichage |
+| [Configuration](docs/fr/configuration.md) | Personnaliser la carte et ses options |
+| [Dépannage](docs/fr/troubleshooting.md) | Résoudre les problèmes courants |
 
 ## 📄 Licence
 
