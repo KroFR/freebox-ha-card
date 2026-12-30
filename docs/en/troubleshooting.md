@@ -1,6 +1,6 @@
 # 🛠️ Troubleshooting
 
-[← Back to README](../../README.md) · [Installation](./installation.md) · [Features](./features.md) · [Configuration](./configuration.md) · [Troubleshooting](./troubleshooting.md)
+[← Back to README](../../README_EN.md) · [Installation](./installation.md) · [Features](./features.md) · [Configuration](./configuration.md) · [Troubleshooting](./troubleshooting.md)
 
 - Confirm that the official Freebox integration is loaded and its entities are available.
 - If automatic detection fails, select the Freebox manually in the visual editor.
