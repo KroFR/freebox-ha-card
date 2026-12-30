@@ -1,3 +1,7 @@
+# ⚙️ Configuration
+
+[← Back to README](../../README.md) · [Installation](./installation.md) · [Fonctionnalités](./features.md) · [Configuration](./configuration.md) · [Dépannage](./troubleshooting.md)
+
 ## 📶 Contrôles Wi-Fi et redémarrage
 
 Les boutons **Wi-Fi** et **Redémarrer** permettent de contrôler directement votre Freebox depuis la carte.
