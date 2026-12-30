@@ -1,3 +1,7 @@
+# 📦 Installation
+
+[← Back to README](../../README.md) · [Installation](./installation.md) · [Fonctionnalités](./features.md) · [Configuration](./configuration.md) · [Dépannage](./troubleshooting.md)
+
 ## ℹ️ Prérequis
 
 - Home Assistant 2024.11 ou version plus récente recommandé
